@@ -224,3 +224,5 @@ export const IconDumbbell = (p: IconProps) =>
     </>,
     p
   );
+
+export const IconCheck = (p: IconProps) => base(<path d="m5 12.6 4.4 4.4L19 7.6" />, p);

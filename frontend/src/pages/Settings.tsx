@@ -4,10 +4,10 @@ import QRCode from "qrcode";
 import { api, sessionApi, type ApiKeyRecord } from "../lib/api";
 import { useApp } from "../lib/context";
 import { useApi } from "../lib/useApi";
-import { Card, Badge, Button, DefinitionRow, Empty, Modal, Spinner } from "../components/ui";
+import { Card, Badge, Button, CopyButton, DefinitionRow, Empty, Modal, Spinner } from "../components/ui";
 import { PageHeader } from "../components/AppShell";
 import { relativeTime } from "../lib/format";
-import { IconCopy, IconKey, IconPlus, IconQr, IconTrash } from "../components/Icons";
+import { IconKey, IconPlus, IconQr, IconTrash } from "../components/Icons";
 
 const INTERVALS = [
   { value: 5, label: "5 分钟（近实时）" },
@@ -182,16 +182,14 @@ export default function SettingsPage() {
           <div className="card-soft mt-3 p-3">
             <div className="flex items-center justify-between gap-3">
               <code className="break-all text-[12px]">{endpoint}</code>
-              <button
-                className="muted shrink-0 p-1"
-                aria-label="复制"
-                onClick={() => void navigator.clipboard.writeText(endpoint)}
-              >
-                <IconCopy size={16} />
-              </button>
+              <CopyButton text={endpoint} />
             </div>
           </div>
-          <pre className="card-soft mt-3 overflow-x-auto p-3 text-[11px] leading-relaxed">{snippet}</pre>
+          <div className="mt-3 flex items-center justify-between">
+            <span className="faint text-[11px]">client 配置示例</span>
+            <CopyButton text={snippet} label="复制配置" />
+          </div>
+          <pre className="card-soft mt-1 overflow-x-auto p-3 text-[11px] leading-relaxed">{snippet}</pre>
           <div className="mt-3 flex flex-wrap gap-1.5">
             {[
               "health_overview",
@@ -350,13 +348,7 @@ export default function SettingsPage() {
         <p className="muted text-[13px]">这是唯一一次完整显示。请立即复制并妥善保存。</p>
         <div className="card-soft mt-3 flex items-center gap-2 p-3">
           <code className="flex-1 break-all text-[12px]">{newKey}</code>
-          <button
-            className="muted shrink-0 p-1"
-            aria-label="复制"
-            onClick={() => newKey && void navigator.clipboard.writeText(newKey)}
-          >
-            <IconCopy size={16} />
-          </button>
+          <CopyButton text={newKey ?? ""} />
         </div>
       </Modal>
     </>

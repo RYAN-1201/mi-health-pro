@@ -36,6 +36,23 @@ Apple 健康风格的 Web 界面，以及一个真正可用的 **MCP Server**（
 | **MCP** | Streamable HTTP，12 个工具，与 REST 共用同一查询层 |
 | **存储** | SQLite（WAL），原始 JSON 留存，规范化数据幂等 UPSERT |
 
+
+---
+
+## 界面预览
+
+| 摘要 | 数据诊断 |
+| --- | --- |
+| ![摘要](docs/images/overview.png) | ![数据诊断](docs/images/diagnostics.png) |
+
+| 心率 | 睡眠 |
+| --- | --- |
+| ![心率](docs/images/heart.png) | ![睡眠](docs/images/sleep.png) |
+
+![运动](docs/images/workouts.png)
+
+> 截图来自真实同步数据，账号已打码。
+
 ---
 
 ## 快速开始

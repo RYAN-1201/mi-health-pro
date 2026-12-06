@@ -1,5 +1,5 @@
-import React, { useEffect } from "react";
-import { IconClose } from "./Icons";
+import React, { useEffect, useRef, useState } from "react";
+import { IconCheck, IconClose, IconCopy } from "./Icons";
 
 export function Card({
   className = "",
@@ -262,6 +262,54 @@ export function Button({
     >
       {loading ? <Spinner size={14} /> : null}
       {children}
+    </button>
+  );
+}
+
+
+export function CopyButton({ text, label = "复制" }: { text: string; label?: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timer.current) window.clearTimeout(timer.current);
+    },
+    []
+  );
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Clipboard API needs a secure context; fall back for plain http LAN use.
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      try {
+        document.execCommand("copy");
+      } finally {
+        document.body.removeChild(area);
+      }
+    }
+    setCopied(true);
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(false), 1600);
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={() => void copy()}
+      className="muted inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-[12px] transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+      style={copied ? { color: "#34C759" } : undefined}
+      aria-label={copied ? "已复制" : label}
+    >
+      {copied ? <IconCheck size={15} /> : <IconCopy size={15} />}
+      {copied ? "已复制" : label}
     </button>
   );
 }
