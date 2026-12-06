@@ -1,7 +1,13 @@
-# Mi Health Pro
+<p align="center">
+  <img src="docs/images/logo.png" alt="Mi Health Pro" width="96" height="96" />
+</p>
 
-直连**小米运动健康（中国区）**的本地健康数据中心：扫码登录、自动增量同步、
-Apple 健康风格的 Web 界面，以及一个真正可用的 **MCP Server**（Streamable HTTP）。
+<h1 align="center">Mi Health Pro</h1>
+
+<p align="center">
+  直连<strong>小米运动健康（中国区）</strong>的本地健康数据中心<br />
+  扫码登录 · 自动增量同步 · Apple 健康风格界面 · MCP Server
+</p>
 
 数据不经过 Apple Health / Google Health Connect，直接从小米云端拉取，存进你自己的 SQLite。
 

@@ -30,12 +30,13 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-screen items-center justify-center px-4">
       <div className="w-full max-w-[380px]">
         <div className="mb-8 flex flex-col items-center text-center">
-          <div
-            className="mb-4 flex h-14 w-14 items-center justify-center rounded-[16px] text-[22px] font-bold text-white"
-            style={{ background: "linear-gradient(145deg, #FF375F, #FF9F0A)" }}
-          >
-            M
-          </div>
+          <img
+            src="/logo.png"
+            alt=""
+            width={56}
+            height={56}
+            className="mb-4 h-14 w-14 rounded-[16px]"
+          />
           <h1 className="text-[22px] font-semibold tracking-tight">Mi Health Pro</h1>
           <p className="muted mt-1 text-[13px]">小米运动健康 · 本地数据中心</p>
         </div>

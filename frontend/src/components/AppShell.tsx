@@ -86,12 +86,13 @@ export function AppShell({
         style={{ background: "var(--bg)" }}
       >
         <div className="mb-8 flex items-center gap-2.5 px-2">
-          <div
-            className="flex h-8 w-8 items-center justify-center rounded-[10px] text-[15px] font-bold text-white"
-            style={{ background: "linear-gradient(145deg, #FF375F, #FF9F0A)" }}
-          >
-            M
-          </div>
+          <img
+            src="/logo.png"
+            alt=""
+            width={32}
+            height={32}
+            className="h-8 w-8 rounded-[10px]"
+          />
           <div>
             <div className="text-[15px] font-semibold leading-tight tracking-tight">Mi Health Pro</div>
             <div className="faint text-[11px]">小米运动健康</div>
