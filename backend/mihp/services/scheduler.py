@@ -1,0 +1,166 @@
+"""Background worker: scheduler + job consumer.
+
+Runs as its own process (or its own container). It never serves HTTP, so a slow
+sync cannot delay a query.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import signal
+from datetime import timedelta
+
+from ..config import Settings
+from ..db import Database
+from ..timeutil import parse_dt, utcnow
+from ..xiaomi.auth import AuthManager, MiAuthenticationError
+from ..xiaomi.client import MiCloudClient
+from .sync import DATA_TYPES, SyncEngine, interval_for
+
+logger = logging.getLogger(__name__)
+
+INTERVAL_SETTING = "sync_interval_minutes"
+AUTO_SYNC_SETTING = "auto_sync_enabled"
+
+
+def configured_interval(settings: Settings, db: Database) -> int:
+    raw = db.get_setting(INTERVAL_SETTING)
+    if raw:
+        try:
+            value = int(raw)
+        except ValueError:
+            value = settings.effective_interval_minutes
+        return max(settings.min_interval_minutes, min(value, 1440))
+    return settings.effective_interval_minutes
+
+
+def auto_sync_enabled(db: Database) -> bool:
+    raw = db.get_setting(AUTO_SYNC_SETTING)
+    if raw is None:
+        return True
+    return raw not in ("0", "false", "False", "")
+
+
+class Worker:
+    def __init__(
+        self,
+        settings: Settings,
+        db: Database,
+        auth: AuthManager,
+        client: MiCloudClient,
+        engine: SyncEngine,
+    ):
+        self.settings = settings
+        self.db = db
+        self.auth = auth
+        self.client = client
+        self.engine = engine
+        self._stop = asyncio.Event()
+
+    def request_stop(self) -> None:
+        self._stop.set()
+
+    # --- scheduling -------------------------------------------------------
+
+    def _due(self, user_id: str, data_type: str, interval: int) -> bool:
+        state = self.db.get_sync_state(user_id, data_type)
+        if not state or not state.get("last_success_at"):
+            return True
+        last = parse_dt(state["last_success_at"])
+        if last is None:
+            return True
+        return utcnow() - last >= timedelta(minutes=interval_for(self.settings, data_type))
+
+    def schedule_due(self, user_id: str) -> int:
+        if not auto_sync_enabled(self.db):
+            return 0
+        interval = configured_interval(self.settings, self.db)
+        created = 0
+        for data_type in DATA_TYPES:
+            # The configured cadence drives the near-real-time types; slow types
+            # keep their own period. A type with no state at all is always due,
+            # which is how the first backfill starts.
+            due = self._due(user_id, data_type, interval)
+            if due:
+                self.db.create_job(user_id, data_type, mode="incremental")
+                created += 1
+        return created
+
+    # --- main loop ---------------------------------------------------------
+
+    async def run_once(self) -> bool:
+        creds = self.auth.stored_credentials()
+        if creds is None:
+            return False
+        self.schedule_due(creds["user_id"])
+        job = self.db.claim_job()
+        if job is None:
+            return False
+        try:
+            if not self.auth.is_connected():
+                await self.auth.ensure_session()
+            result = await self.engine.run_job(job)
+            status = "done" if result["status"] == "ok" else "error"
+            self.db.finish_job(job["id"], status, result.get("error"))
+            logger.info(
+                "synced %s %s..%s records=%s changed=%s",
+                job["data_type"],
+                result.get("start_date"),
+                result.get("end_date"),
+                result.get("records"),
+                result.get("changed"),
+            )
+        except MiAuthenticationError as exc:
+            logger.warning("sync paused: %s", exc)
+            self.db.mark_sync_failure(job["user_id"], job["data_type"], str(exc))
+            self.db.finish_job(job["id"], "blocked", str(exc))
+        except Exception as exc:  # noqa: BLE001 - a job must never kill the worker
+            logger.exception("job %s failed", job["id"])
+            self.db.mark_sync_failure(job["user_id"], job["data_type"], f"{type(exc).__name__}: {exc}")
+            self.db.finish_job(job["id"], "error", f"{type(exc).__name__}: {exc}")
+        return True
+
+    async def run_forever(self) -> None:
+        recovered = self.db.recover_interrupted_jobs()
+        if recovered:
+            logger.warning("requeued %s interrupted job(s)", recovered)
+        logger.info(
+            "worker started (poll=%ss, interval=%smin)",
+            self.settings.worker_poll_seconds,
+            configured_interval(self.settings, self.db),
+        )
+        while not self._stop.is_set():
+            worked = False
+            try:
+                worked = await self.run_once()
+            except MiAuthenticationError as exc:
+                logger.info("waiting for login: %s", exc)
+            except Exception:  # noqa: BLE001
+                logger.exception("worker loop error")
+            if not worked:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(
+                        self._stop.wait(), timeout=self.settings.worker_poll_seconds
+                    )
+
+    async def aclose(self) -> None:
+        await self.client.aclose()
+        await self.auth.aclose()
+
+
+async def main_async(settings: Settings) -> None:  # pragma: no cover - wiring
+    from ..bootstrap import build_services
+
+    db, auth, client, engine = build_services(settings)
+    db.init()
+    worker = Worker(settings, db, auth, client, engine)
+
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with contextlib.suppress(NotImplementedError, RuntimeError):  # windows
+            loop.add_signal_handler(sig, worker.request_stop)
+
+    await worker.run_forever()
+    await worker.aclose()

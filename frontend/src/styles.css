@@ -1,0 +1,163 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --bg: #f2f2f7;
+  --bg-elevated: #ffffff;
+  --card: #ffffff;
+  --card-2: #f7f7fa;
+  --text: #101014;
+  --text-2: #6e6e76;
+  --text-3: #9a9aa2;
+  --hairline: rgba(60, 60, 67, 0.12);
+  --shadow: 0 1px 2px rgba(16, 16, 20, 0.04), 0 8px 24px -16px rgba(16, 16, 20, 0.16);
+  --nav: rgba(248, 248, 250, 0.82);
+  --ring-track: rgba(120, 120, 128, 0.12);
+  --accent: #007aff;
+}
+
+.dark {
+  color-scheme: dark;
+  --bg: #000000;
+  --bg-elevated: #1c1c1e;
+  --card: #1c1c1e;
+  --card-2: #2c2c2e;
+  --text: #f5f5f7;
+  --text-2: #a1a1a8;
+  --text-3: #6e6e76;
+  --hairline: rgba(84, 84, 88, 0.44);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --nav: rgba(18, 18, 20, 0.78);
+  --ring-track: rgba(120, 120, 128, 0.24);
+  --accent: #0a84ff;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-feature-settings: "tnum" 1;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+@layer components {
+  .card {
+    @apply rounded-card border;
+    background: var(--card);
+    border-color: var(--hairline);
+    box-shadow: var(--shadow);
+  }
+
+  .card-soft {
+    @apply rounded-card border;
+    background: var(--card-2);
+    border-color: var(--hairline);
+  }
+
+  .label {
+    @apply text-[13px] font-medium tracking-wide;
+    color: var(--text-2);
+  }
+
+  .muted {
+    color: var(--text-2);
+  }
+
+  .faint {
+    color: var(--text-3);
+  }
+
+  .num {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+  }
+
+  .display {
+    @apply text-[34px] font-semibold leading-none;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .seg {
+    @apply inline-flex items-center gap-1 rounded-pill p-1;
+    background: var(--card-2);
+    border: 1px solid var(--hairline);
+  }
+
+  .seg > button {
+    @apply rounded-pill px-3 py-1 text-[13px] font-medium transition-colors;
+    color: var(--text-2);
+  }
+
+  .seg > button[data-active="true"] {
+    background: var(--card);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+
+  .tap {
+    @apply transition-transform duration-200;
+    transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .tap:active {
+    transform: scale(0.975);
+  }
+
+  .hairline {
+    border-color: var(--hairline);
+  }
+
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.rise {
+  animation: rise 0.42s cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+.rise-1 { animation-delay: 0.02s; }
+.rise-2 { animation-delay: 0.06s; }
+.rise-3 { animation-delay: 0.1s; }
+.rise-4 { animation-delay: 0.14s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .tap {
+    animation: none;
+    transition: none;
+  }
+}

@@ -1,0 +1,34 @@
+# 本地运行
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# 前端
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# 数据与密钥
+data/
+*.db
+*.db-wal
+*.db-shm
+master.key
+.env
+
+# 调研快照（仅本地参考，不随项目分发）
+_research/
+
+# 编辑器
+.vscode/
+.idea/
+.DS_Store
+
+# 本地冒烟测试数据
+.run/
+
+# 本地数据备份
+backups/

@@ -1,0 +1,56 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: mi-health-pro:latest
+    container_name: mihp-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MIHP_DATA_DIR: /data
+      MIHP_FRONTEND_DIST: /app/web
+    ports:
+      # 默认只监听回环：通过 SSH 隧道访问。要对外暴露请显式设置
+      # MIHP_BIND_HOST=0.0.0.0，并同时开启 MIHP_REQUIRE_AUTH=1。
+      - "${MIHP_BIND_HOST:-127.0.0.1}:${MIHP_HOST_PORT:-8000}:8000"
+    volumes:
+      - mihp-data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status == 200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: mi-health-pro:latest
+    container_name: mihp-worker
+    restart: unless-stopped
+    command: ["python", "-m", "mihp.worker"]
+    env_file:
+      - .env
+    environment:
+      MIHP_DATA_DIR: /data
+    volumes:
+      - mihp-data:/data
+    depends_on:
+      api:
+        condition: service_healthy
+    # The image healthcheck probes HTTP :8000, which the worker does not serve.
+    healthcheck:
+      disable: true
+
+volumes:
+  mihp-data:
+    name: mihp-data

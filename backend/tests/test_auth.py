@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import base64
+import json
+
+import httpx
+import pytest
+
+from mihp.security import CredentialCipher
+from mihp.xiaomi.auth import AuthManager, MiAuthenticationError
+
+LOGIN_PREFIX = "&&&START&&&"
+
+
+def _login_payload(user_id: str = "10086", token: str = "rotated-token") -> str:
+    return LOGIN_PREFIX + json.dumps(
+        {
+            "code": 0,
+            "userId": user_id,
+            "passToken": token,
+            "ssecurity": base64.b64encode(b"s" * 16).decode(),
+            "location": "https://sts-hlth.io.mi.com/healthapp/sts?ticket=abc",
+        }
+    )
+
+
+def _transport(handler):
+    return httpx.MockTransport(handler)
+
+
+@pytest.fixture
+def login_transport():
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if request.url.host == "account.xiaomi.com":
+            assert request.url.path == "/pass/serviceLogin"
+            assert "passToken=stored-token" in request.headers.get("cookie", "")
+            return httpx.Response(200, text=_login_payload(), headers={"set-cookie": "a=1; Path=/"})
+        if request.url.host == "sts-hlth.io.mi.com":
+            return httpx.Response(
+                200,
+                text="ok",
+                headers=[
+                    ("set-cookie", "serviceToken=st-123; Path=/"),
+                    ("set-cookie", "cUserId=abc; Path=/"),
+                ],
+            )
+        return httpx.Response(404)
+
+    transport = _transport(handler)
+    transport.seen = seen  # type: ignore[attr-defined]
+    return transport
+
+
+def test_token_login_persists_rotated_credentials(settings, db, login_transport):
+    cipher = CredentialCipher(settings.resolve_master_key())
+    auth = AuthManager(settings, db, cipher, transport=login_transport)
+    db.save_credentials(
+        "10086",
+        "cn",
+        cipher.encrypt_json({"user_id": "10086", "pass_token": "stored-token", "region": "cn"}),
+    )
+
+    import asyncio
+
+    session = asyncio.run(auth.ensure_session())
+
+    assert session.user_id == "10086"
+    assert session.ssecurity == b"s" * 16
+    assert "serviceToken=st-123" in session.cookies
+    assert "cUserId=abc" in session.cookies
+
+    stored = db.load_credentials()
+    payload = cipher.decrypt_json(stored["secret"])
+    assert payload["pass_token"] == "rotated-token"
+    assert payload["pass_token"] != "stored-token"
+
+
+def test_login_rejects_non_xiaomi_redirect(settings, db):
+    cipher = CredentialCipher(settings.resolve_master_key())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "account.xiaomi.com":
+            body = json.loads(_login_payload()[len(LOGIN_PREFIX) :])
+            body["location"] = "https://evil.example.com/steal"
+            return httpx.Response(200, text=LOGIN_PREFIX + json.dumps(body))
+        return httpx.Response(200)
+
+    auth = AuthManager(settings, db, cipher, transport=_transport(handler))
+    with pytest.raises(MiAuthenticationError):
+        import asyncio
+
+        asyncio.run(auth._exchange_token("10086", "stored-token", "cn"))
+
+
+def test_qr_start_and_poll(settings, db):
+    cipher = CredentialCipher(settings.resolve_master_key())
+    state = {"polls": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/longPolling/loginUrl":
+            return httpx.Response(
+                200,
+                text=LOGIN_PREFIX
+                + json.dumps(
+                    {
+                        "loginUrl": "https://account.xiaomi.com/longPolling/qr/abc",
+                        "lp": "https://account.xiaomi.com/longPolling/lp/abc",
+                        "timeout": 120,
+                    }
+                ),
+            )
+        if request.url.path == "/longPolling/lp/abc":
+            state["polls"] += 1
+            if state["polls"] == 1:
+                return httpx.Response(200, text=LOGIN_PREFIX + json.dumps({"code": 70016}))
+            return httpx.Response(
+                200,
+                text=LOGIN_PREFIX
+                + json.dumps({"code": 0, "userId": 42, "passToken": "qr-token"}),
+            )
+        return httpx.Response(404)
+
+    auth = AuthManager(settings, db, cipher, transport=_transport(handler))
+
+    import asyncio
+
+    started = asyncio.run(auth.start_qr())
+    assert started["login_url"].startswith("https://account.xiaomi.com/")
+    assert asyncio.run(auth.poll_qr(started["lp"]))["status"] == "waiting"
+    confirmed = asyncio.run(auth.poll_qr(started["lp"]))
+    assert confirmed == {"status": "confirmed", "user_id": "42", "pass_token": "qr-token"}
+
+
+def test_status_masks_user_id(settings, db):
+    cipher = CredentialCipher(settings.resolve_master_key())
+    db.save_credentials(
+        "1234567890",
+        "cn",
+        cipher.encrypt_json({"user_id": "1234567890", "pass_token": "t", "region": "cn"}),
+    )
+    auth = AuthManager(settings, db, cipher, transport=_transport(lambda r: httpx.Response(500)))
+    status = auth.status()
+    assert status["configured"] is True
+    assert status["user_id_masked"] == "123*****90"
+    assert status["connected"] is False
+
+
+def test_missing_credentials_raise(settings, db):
+    cipher = CredentialCipher(settings.resolve_master_key())
+    auth = AuthManager(settings, db, cipher, transport=_transport(lambda r: httpx.Response(500)))
+
+    import asyncio
+
+    with pytest.raises(MiAuthenticationError):
+        asyncio.run(auth.ensure_session())
+
+
+def test_refresh_coalesces_after_failure(settings, db):
+    cipher = CredentialCipher(settings.resolve_master_key())
+    db.save_credentials(
+        "1",
+        "cn",
+        cipher.encrypt_json({"user_id": "1", "pass_token": "t", "region": "cn"}),
+    )
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(200, text=LOGIN_PREFIX + json.dumps({"code": 70016}))
+
+    auth = AuthManager(settings, db, cipher, transport=_transport(handler))
+
+    import asyncio
+
+    ok = asyncio.run(auth.refresh(0))
+    assert ok is False
+    assert auth.last_error is not None
+    assert calls["n"] == 1
