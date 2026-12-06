@@ -47,6 +47,8 @@
 
 ## 界面预览
 
+> ▶ **[60 秒宣传片](docs/promo/mi-health-pro-promo-1080p.mp4)**（1080p · 30fps · 13 MB）
+
 | 摘要 | 数据诊断 |
 | --- | --- |
 | ![摘要](docs/images/overview.png) | ![数据诊断](docs/images/diagnostics.png) |
