@@ -193,3 +193,31 @@ def test_mcp_challenge_points_at_metadata(client_strict: TestClient):
 def client_strict(strict: Settings):
     with TestClient(create_app(strict)) as test_client:
         yield test_client
+
+
+def test_metadata_follows_the_request_host(settings: Settings):
+    """A hardcoded public URL breaks clients that reach the server by another name."""
+    loose = Settings.from_env(
+        data_dir=settings.data_dir,
+        db_path=settings.db_path,
+        master_key=settings.master_key,
+        require_auth=False,
+        public_url=None,
+    )
+    with TestClient(create_app(loose)) as client:
+        data = client.get("/.well-known/oauth-protected-resource").json()
+        assert data["resource"] == "http://testserver/mcp"
+        assert data["authorization_servers"] == ["http://testserver"]
+
+
+def test_public_url_overrides_the_request_host(settings: Settings):
+    strict = Settings.from_env(
+        data_dir=settings.data_dir,
+        db_path=settings.db_path,
+        master_key=settings.master_key,
+        require_auth=False,
+        public_url="https://health.example.com",
+    )
+    with TestClient(create_app(strict)) as client:
+        data = client.get("/.well-known/oauth-protected-resource").json()
+        assert data["resource"] == "https://health.example.com/mcp"
