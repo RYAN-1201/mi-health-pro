@@ -86,7 +86,7 @@ export default function OverviewPage() {
             <div className="flex-1">
               <h2 className="text-[18px] font-semibold">连接你的小米账号</h2>
               <p className="muted mt-1 text-[13px] leading-relaxed">
-                使用小米运动健康 App 扫码登录。凭据会以 Fernet 加密保存在本机，只有同步任务会使用它。
+                用小米手机设置里的小米账号扫一扫，或米家 / 小米商城 App 扫码登录（小米运动健康 App 不支持扫登录码）。凭据会以 Fernet 加密保存在本机，只有同步任务会使用它。
               </p>
             </div>
             <Link to="/settings?login=1">

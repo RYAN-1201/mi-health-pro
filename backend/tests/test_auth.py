@@ -109,6 +109,7 @@ def test_qr_start_and_poll(settings, db):
                         "loginUrl": "https://account.xiaomi.com/longPolling/qr/abc",
                         "lp": "https://account.xiaomi.com/longPolling/lp/abc",
                         "timeout": 120,
+                        "qrTips": "可使用小米手机或平板扫码登录",
                     }
                 ),
             )
@@ -129,6 +130,7 @@ def test_qr_start_and_poll(settings, db):
 
     started = asyncio.run(auth.start_qr())
     assert started["login_url"].startswith("https://account.xiaomi.com/")
+    assert started["tips"] == "可使用小米手机或平板扫码登录"
     assert asyncio.run(auth.poll_qr(started["lp"]))["status"] == "waiting"
     confirmed = asyncio.run(auth.poll_qr(started["lp"]))
     assert confirmed == {"status": "confirmed", "user_id": "42", "pass_token": "qr-token"}

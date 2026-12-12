@@ -367,6 +367,7 @@ function LoginModal({
   const [state, setState] = useState<"loading" | "waiting" | "confirmed" | "error" | "expired">("loading");
   const [image, setImage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
   // Keep the latest callback in a ref: the parent re-renders every few seconds
   // (status polling), and depending on its identity would restart this effect,
@@ -389,6 +390,7 @@ function LoginModal({
     setState("loading");
     setImage(null);
     setError(null);
+    setHint(null);
 
     const poll = async (token: string) => {
       if (busy || cancelled) return;
@@ -429,6 +431,7 @@ function LoginModal({
         });
         if (cancelled) return;
         setImage(dataUrl);
+        setHint(started.data.hint || null);
         setState("waiting");
         // Poll once almost immediately (a fast scan should not wait 2.5s),
         // then settle into the interval. Only depends on `open`.
@@ -463,7 +466,7 @@ function LoginModal({
         ) : null}
         {state === "waiting" ? (
           <p className="muted mt-4 text-center text-[13px]">
-            打开「小米运动健康」App → 我的 → 扫一扫
+            {hint ?? "用小米手机「设置 → 小米账号」右上角扫一扫，或用米家 / 小米商城 App 扫码"}
             <br />
             扫描后请在手机上确认登录
           </p>

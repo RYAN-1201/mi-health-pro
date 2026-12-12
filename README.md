@@ -108,7 +108,8 @@ MIHP_FRONTEND_DIST=../frontend/dist python -m uvicorn mihp.main:app --app-dir ba
 ## 首次登录
 
 1. 打开 **设置 → 扫码登录**。
-2. 用「小米运动健康」App 扫码并在手机上确认。
+2. 用小米手机「设置 → 小米账号」右上角的扫一扫，或米家 / 小米商城 App 扫码，并在手机上确认。
+   「小米运动健康」App 的扫一扫只能绑定设备，扫登录码会提示「不支持的二维码」。
 3. 后台 worker 会自动开始回填历史数据（默认 90 天）。
 
 凭据以 Fernet 加密存放在 SQLite 中，主密钥来自 `MIHP_MASTER_KEY`；未设置时会在数据目录
