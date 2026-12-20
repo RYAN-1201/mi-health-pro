@@ -76,6 +76,38 @@ def test_legacy_raw_rows_without_series_are_still_split(settings: Settings, db: 
     assert types == {"passive", "resting"}
 
 
+def test_reparse_keeps_both_devices_at_the_same_second(settings, db):
+    stamp = 1767315600
+    steps = [
+        {"sid": "band", "time": stamp, "value": {"steps": 100, "distance": 73}},
+        {"sid": "phone", "time": stamp, "value": {"steps": 90, "distance": 65}},
+    ]
+    calories = [
+        {"sid": "band", "time": stamp, "value": {"calories": 4}},
+        {"sid": "phone", "time": stamp, "value": {"calories": 5}},
+    ]
+    for _ in range(2):
+        db.save_raw("u1", "daily_activity", steps, source="steps")
+        db.save_raw("u1", "daily_activity", calories, source="calories")
+    assert db.scalar("SELECT COUNT(*) FROM raw_records") == 4
+    service = Diagnostics(db, settings)
+    service.reparse("daily_activity", "u1")
+    row = db.query_one("SELECT steps, distance_m, active_kcal FROM daily_activity")
+    assert row == {"steps": 100, "distance_m": 73, "active_kcal": 5}
+    assert service.reparse("daily_activity", "u1")["unchanged"] == 1
+
+
+def test_reparse_prefers_refetched_device_sample_over_legacy_key(settings, db):
+    stamp = 1767315600
+    old = {"sid": "band", "time": stamp, "value": {"steps": 150}}
+    db.save_raw("u1", "daily_activity", [old], source="steps")
+    db.conn.execute("UPDATE raw_records SET source_key = ?", (f"steps|{stamp}",))
+    updated = {**old, "value": {"steps": 95}}
+    db.save_raw("u1", "daily_activity", [updated], source="steps")
+    Diagnostics(db, settings).reparse("daily_activity", "u1")
+    assert db.scalar("SELECT steps FROM daily_activity") == 95
+
+
 def test_reparse_is_idempotent(settings: Settings, db: Database):
     item = {
         "time": 1767315600,

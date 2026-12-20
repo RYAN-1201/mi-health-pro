@@ -92,6 +92,27 @@ def _int(value: Any) -> int | None:
 # --- daily activity --------------------------------------------------------
 
 
+def _minute_items(items: Iterable[dict], field: str) -> Iterable[tuple[datetime, dict, dict]]:
+    """Select one whole sample per minute, even when device clocks differ by seconds."""
+    minutes: dict[int, tuple[datetime, dict, dict]] = {}
+    scores: dict[int, tuple[float, datetime, datetime, str]] = {}
+    for item in items:
+        when = _record_dt(item)
+        if when is None:
+            continue
+        payload = _payload(item)
+        # Epoch minutes keep repeated local times distinct during a DST rollback.
+        minute = int(when.timestamp()) // 60
+        value = _num(payload.get(field)) or 0.0
+        updated = _dt(item.get("update_time")) or when
+        # Resolve ties the same way on sync and on replay in a different order.
+        score = (value, updated, when, str(item.get("sid") or ""))
+        if minute not in scores or score > scores[minute]:
+            scores[minute] = score
+            minutes[minute] = (when, item, payload)
+    return minutes.values()
+
+
 def map_daily(
     steps_items: Iterable[dict], calorie_items: Iterable[dict], user_id: str, tz: str
 ) -> list[dict]:
@@ -104,12 +125,7 @@ def map_daily(
             "collected_at": None,
         }
     )
-    seen = 0
-    for item in steps_items:
-        when = _record_dt(item)
-        if when is None:
-            continue
-        payload = _payload(item)
+    for when, item, payload in _minute_items(steps_items, "steps"):
         day = local_date(when, tz)
         bucket = buckets[day]
         bucket["steps"] += _int(payload.get("steps")) or 0
@@ -119,16 +135,11 @@ def map_daily(
         stamp = iso_utc(when)
         if bucket["collected_at"] is None or stamp > bucket["collected_at"]:
             bucket["collected_at"] = stamp
-        seen += 1
 
     # A dedicated "calories" series, when the account has one, is authoritative
     # for active energy; the steps payload's calories field is a fallback.
     calorie_totals: dict[str, float] = defaultdict(float)
-    for item in calorie_items:
-        when = _record_dt(item)
-        if when is None:
-            continue
-        payload = _payload(item)
+    for when, item, payload in _minute_items(calorie_items, "calories"):
         day = local_date(when, tz)
         calorie_totals[day] += _num(payload.get("calories")) or 0.0
         bucket = buckets[day]

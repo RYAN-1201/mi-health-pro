@@ -460,6 +460,9 @@ class Database:
                 or item.get("key")
                 or json.dumps(item, sort_keys=True)[:64]
             )
+            # A phone and a band can report the same series at the same second.
+            if data_type == "daily_activity" and source in ("steps", "calories") and item.get("sid"):
+                base = f"{base}|{item['sid']}"
             source_key = f"{source}|{base}" if source else base
             rows.append(
                 (
