@@ -259,6 +259,35 @@ export type SettingsPayload = {
   mcp_path: string;
 };
 
+export type ReleaseInfo = {
+  tag: string;
+  version: string;
+  name: string;
+  url: string | null;
+  published_at: string | null;
+  notes: string;
+};
+
+export type UpdaterState = {
+  available: boolean;
+  pending: boolean;
+  state: "idle" | "running" | "done" | "failed";
+  tag: string | null;
+  message: string | null;
+  updated_at: string | null;
+};
+
+export type UpdateInfo = {
+  enabled: boolean;
+  repo: string;
+  current: string;
+  latest: ReleaseInfo | null;
+  update_available: boolean;
+  checked_at: string | null;
+  error: string | null;
+  updater: UpdaterState;
+};
+
 /* ---------- endpoints ---------- */
 
 export const api = {
@@ -326,6 +355,10 @@ export const api = {
       `/auth/qr/poll${query({ token })}`
     ),
   logout: () => request<unknown>("/auth/logout", { method: "POST" }),
+  update: () => request<UpdateInfo>("/update"),
+  checkUpdate: () => request<UpdateInfo>("/update/check", { method: "POST" }),
+  applyUpdate: (tag: string) =>
+    request<UpdateInfo>("/update/apply", { method: "POST", body: JSON.stringify({ tag }) }),
 };
 
 /* ---------- diagnostics ---------- */

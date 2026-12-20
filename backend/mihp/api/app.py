@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .. import __version__
 from ..api import (
     routes_admin,
     routes_auth,
@@ -18,11 +19,13 @@ from ..api import (
     routes_health,
     routes_oauth,
     routes_sync,
+    routes_update,
 )
 from ..bootstrap import build_services
 from ..config import Settings
 from ..oauth import OAuthService
 from ..services.query import QueryService
+from ..services.updates import UpdateService
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +63,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Mi Health Pro",
-        version="0.1.0",
+        version=__version__,
         description=(
             "本地优先的小米运动健康数据中心。REST 与 MCP 共享同一查询层；"
             "数据来自 https://hlth.io.mi.com，不做任何模拟。"
@@ -74,6 +77,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.query = query
     app.state.oauth = oauth
+    app.state.updates = UpdateService(settings)
     app.state.admin_password = admin_password
     app.state.qr_sessions = {}
 
@@ -110,6 +114,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_admin.router)
     app.include_router(routes_diagnostics.router)
     app.include_router(routes_oauth.router)
+    app.include_router(routes_update.router)
 
     @app.get("/api/health", tags=["ops"])
     def liveness() -> dict:

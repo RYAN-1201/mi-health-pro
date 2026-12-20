@@ -41,6 +41,7 @@
 | **界面** | 10 个页面，深浅色跟随系统，桌面侧边栏 / 手机底部导航，自绘 SVG 图表 |
 | **MCP** | Streamable HTTP，12 个工具，与 REST 共用同一查询层 |
 | **存储** | SQLite（WAL），原始 JSON 留存，规范化数据幂等 UPSERT |
+| **更新** | 自动检查 GitHub Release，可选网页一键升级（升级前自动快照数据库） |
 
 
 ---
@@ -223,6 +224,23 @@ access token / refresh token / 授权码在数据库里都只保存 SHA-256 哈�
 
 ---
 
+## 检查更新
+
+服务端每 6 小时查询一次 GitHub 上的最新 Release（只比较版本号，不上传任何数据），
+有新版本时侧边栏和「设置 → 版本与更新」会提示，并展示更新说明。`MIHP_UPDATE_CHECK=0` 可关闭。
+
+**一键升级（可选）**：在 `.env` 里加 `COMPOSE_PROFILES=updater` 后执行 `docker compose up -d`，
+会多启动一个 `mihp-updater` 容器，设置页随即出现「一键升级」按钮。点击后：
+
+1. API 先用 SQLite 在线备份把数据库快照到 `/data/backups/`（保留最近 3 份）；
+2. 升级器下载官方仓库对应 tag 的源码包并构建新镜像，构建期间现网不受影响，失败不会改动现网；
+3. 替换项目目录中的代码（`.env`、`data/`、`backups/` 保留），重建 `api` 与 `worker`，页面自动刷新。
+
+升级器挂载了 `docker.sock`，等同于宿主机 root 权限。它不监听端口，网页端只能请求
+"升级到最新 Release"这一件事，但仍只建议在自己的服务器上开启。日志在 `/data/updater/upgrade.log`。
+
+---
+
 ## 访问控制
 
 默认只监听 `127.0.0.1`（`MIHP_BIND_HOST`），通过 SSH 隧道访问，不需要密码。
@@ -253,7 +271,7 @@ access token / refresh token / 授权码在数据库里都只保存 SHA-256 哈�
 
 ```bash
 cd backend
-../.venv/Scripts/python -m pytest -q          # 76 项测试
+../.venv/Scripts/python -m pytest -q          # 94 项测试
 ../.venv/Scripts/python -m ruff check mihp tests
 ```
 

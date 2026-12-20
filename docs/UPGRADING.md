@@ -26,7 +26,28 @@ docker compose logs -f worker
 curl -s localhost:8000/api/health
 ```
 
-## 从 0.1.x 升级
+## 网页一键升级
+
+启用 `COMPOSE_PROFILES=updater` 后，可在「设置 → 版本与更新」直接升级到最新 Release，
+流程与回滚方式见 README「检查更新」一节。升级前的数据库快照在数据卷 `backups/` 下：
+
+```bash
+docker compose stop api worker
+docker run --rm -v mihp-data:/data alpine sh -c   'cp /data/backups/mihp-before-<tag>-<time>.db /data/mihp.db && rm -f /data/mihp.db-wal /data/mihp.db-shm'
+```
+
+## 发版（维护者）
+
+检查更新以 GitHub Release 为准，tag 必须是 `vX.Y.Z`：
+
+1. 同步修改 `backend/pyproject.toml`、`backend/mihp/__init__.py`、`frontend/package.json` 的版本号；
+2. 推送后 `gh release create vX.Y.Z --notes "..."`，Release 正文会显示在设置页的更新说明里。
+
+## 从 0.1.x 升级到 0.2.0
+
+0.2.0 新增检查更新与可选的一键升级，没有数据库迁移。0.1.x 没有升级器，需要按上面的标准流程手动升级一次。
+
+## 0.1.0
 
 这是首个公开版本，没有历史迁移。
 

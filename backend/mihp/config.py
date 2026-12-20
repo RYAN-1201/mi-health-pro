@@ -83,6 +83,11 @@ class Settings:
 
     xiaomi_user_agent: str = field(default="")
 
+    # Release check against GitHub. Only the version number is compared; no
+    # health data or identifiers leave the machine.
+    update_check: bool = True
+    update_repo: str = "RYAN-1201/mi-health-pro"
+
     @classmethod
     def from_env(cls, **overrides: object) -> Settings:
         data_dir = Path(os.environ.get("MIHP_DATA_DIR", "./data")).expanduser()
@@ -116,6 +121,9 @@ class Settings:
             "frontend_dist": frontend_dist,
             "admin_password": os.environ.get("MIHP_ADMIN_PASSWORD") or None,
             "public_url": (os.environ.get("MIHP_PUBLIC_URL") or "").rstrip("/") or None,
+            "update_check": _bool("MIHP_UPDATE_CHECK", True),
+            "update_repo": (os.environ.get("MIHP_UPDATE_REPO") or "").strip()
+            or "RYAN-1201/mi-health-pro",
             # 浏览器 UA 与 Cookie 登录来源一致，避免暴露 python-httpx 指纹
             "xiaomi_user_agent": os.environ.get(
                 "MIHP_USER_AGENT",

@@ -51,6 +51,22 @@ services:
     healthcheck:
       disable: true
 
+  # 可选：网页「一键升级」的执行器。默认不启动，在 .env 里加 COMPOSE_PROFILES=updater 启用。
+  # 它挂载 docker.sock（等同宿主机 root 权限），但不监听任何端口；网页端只能请求
+  # 升级到官方仓库的最新 Release，下载、构建、重启都由它完成。脚本见 scripts/updater.sh。
+  updater:
+    image: docker:27-cli
+    container_name: mihp-updater
+    profiles: ["updater"]
+    restart: unless-stopped
+    entrypoint: ["sh", "-c", "cp /project/scripts/updater.sh /tmp/updater.sh && exec sh /tmp/updater.sh"]
+    environment:
+      MIHP_UPDATE_REPO: ${MIHP_UPDATE_REPO:-RYAN-1201/mi-health-pro}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./:/project
+      - mihp-data:/data
+
 volumes:
   mihp-data:
     name: mihp-data

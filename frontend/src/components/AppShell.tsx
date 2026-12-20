@@ -67,6 +67,7 @@ export function AppShell({
   stale,
   themeMode,
   onCycleTheme,
+  updateTag = null,
 }: {
   children: React.ReactNode;
   account: { connected: boolean; configured: boolean; user_id_masked: string | null } | null;
@@ -74,6 +75,7 @@ export function AppShell({
   stale: boolean;
   themeMode: string;
   onCycleTheme: () => void;
+  updateTag?: string | null;
 }) {
   const location = useLocation();
   const current = NAV.find((item) => item.to === location.pathname) ?? NAV[0];
@@ -104,6 +106,17 @@ export function AppShell({
             <NavRow key={item.to} item={item} />
           ))}
         </nav>
+
+        {updateTag ? (
+          <NavLink
+            to="/settings#update"
+            className="tap mt-4 flex items-center justify-between rounded-xl px-3 py-2 text-[12px] font-semibold"
+            style={{ color: "var(--accent)", background: "color-mix(in srgb, var(--accent) 10%, transparent)" }}
+          >
+            <span>有新版本 {updateTag}</span>
+            <span aria-hidden>→</span>
+          </NavLink>
+        ) : null}
 
         <div className="mt-4 rounded-xl border p-3 hairline" style={{ background: "var(--card)" }}>
           <div className="flex items-center gap-2">
@@ -139,6 +152,15 @@ export function AppShell({
           <div className="text-[17px] font-semibold tracking-tight">{current.label}</div>
         </div>
         <div className="flex items-center gap-2">
+          {updateTag ? (
+            <NavLink
+              to="/settings#update"
+              className="rounded-pill px-2 py-0.5 text-[11px] font-semibold"
+              style={{ color: "var(--accent)", background: "color-mix(in srgb, var(--accent) 12%, transparent)" }}
+            >
+              新版本
+            </NavLink>
+          ) : null}
           <span
             className="h-2 w-2 rounded-full"
             style={{ background: stale ? "#FF9500" : account?.connected ? "#34C759" : "#8E8E93" }}

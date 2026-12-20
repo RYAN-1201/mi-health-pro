@@ -1,6 +1,8 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import { AppProvider, useApp } from "./lib/context";
 import { useTheme } from "./lib/theme";
+import { useApi } from "./lib/useApi";
+import { api } from "./lib/api";
 import AuthGate from "./components/AuthGate";
 import { AppShell } from "./components/AppShell";
 import OverviewPage from "./pages/Overview";
@@ -19,6 +21,7 @@ import MorePage from "./pages/More";
 function Shell() {
   const { status } = useApp();
   const { mode, cycle } = useTheme();
+  const update = useApi(() => api.update(), []);
 
   return (
     <AppShell
@@ -27,6 +30,7 @@ function Shell() {
       stale={status?.stale ?? true}
       themeMode={mode}
       onCycleTheme={cycle}
+      updateTag={update.data?.update_available ? update.data.latest?.tag ?? null : null}
     >
       <Routes>
         <Route path="/" element={<OverviewPage />} />

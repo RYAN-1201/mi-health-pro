@@ -6,6 +6,7 @@ import { useApp } from "../lib/context";
 import { useApi } from "../lib/useApi";
 import { Card, Badge, Button, CopyButton, DefinitionRow, Empty, Modal, Spinner } from "../components/ui";
 import { PageHeader } from "../components/AppShell";
+import { UpdateCard } from "../components/UpdateCard";
 import { relativeTime } from "../lib/format";
 import { IconKey, IconPlus, IconQr, IconTrash } from "../components/Icons";
 
@@ -320,11 +321,15 @@ export default function SettingsPage() {
         </Card>
       </div>
 
+      {/* version & update */}
+      <div className="mt-4">
+        <UpdateCard />
+      </div>
+
       {/* about */}
       <div className="mt-4">
         <Card className="rise">
           <h3 className="mb-2 text-[15px] font-semibold">关于</h3>
-          <DefinitionRow label="版本" value="0.1.0" />
           <DefinitionRow label="数据来源" value="小米运动健康（中国区）" />
           <DefinitionRow label="协议" value="hlth.io.mi.com · RC4 + SHA1 签名" mono />
           <DefinitionRow label="许可证" value="MIT" />
