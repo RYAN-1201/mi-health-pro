@@ -86,6 +86,7 @@ async def test_no_release_is_not_an_error(settings: Settings):
     snap = service.snapshot()
     assert snap["latest"] is None and snap["error"] is None
     assert snap["update_available"] is False
+    assert service._expires - time.monotonic() <= 15 * 60  # rechecked soon
 
 
 async def test_upstream_failure_is_surfaced(settings: Settings):

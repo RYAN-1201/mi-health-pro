@@ -103,7 +103,8 @@ class UpdateService:
             try:
                 self._latest = await self._fetch_latest()
                 self._error = None
-                ttl = CHECK_TTL_SECONDS
+                # A repo without a release yet is likely to publish one soon.
+                ttl = CHECK_TTL_SECONDS if self._latest else ERROR_TTL_SECONDS
             except Exception as exc:  # noqa: BLE001 - surface, never crash the request
                 logger.warning("Update check failed: %s", exc)
                 self._error = str(exc) or type(exc).__name__
