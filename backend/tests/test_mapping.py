@@ -52,6 +52,39 @@ def test_daily_activity_prefers_dedicated_calorie_series():
     assert rows[0]["active_kcal"] == 100.0
 
 
+def test_parallel_devices_use_one_step_sample_per_minute():
+    minute = 1767315600
+    steps = [
+        item({"steps": 100, "distance": 73, "calories": 6}, minute, sid="band"),
+        item({"steps": 90, "distance": 80, "calories": 9}, minute + 31, sid="phone"),
+        item({"steps": 20, "distance": 14, "calories": 1}, minute + 60, sid="phone"),
+    ]
+    for samples in (steps, reversed(steps)):
+        (row,) = map_daily(samples, [], USER, TZ)
+        assert (row["steps"], row["distance_m"], row["active_kcal"]) == (120, 87, 7)
+
+
+def test_parallel_calorie_series_uses_its_own_minute_maximum():
+    minute = 1767315600
+    steps = [item({"steps": 100, "calories": 6}, minute, sid="band")]
+    calories = [
+        item({"calories": 4}, minute, sid="band"),
+        item({"calories": 5}, minute + 20, sid="phone"),
+        item({"calories": 2}, minute + 60, sid="band"),
+    ]
+    (row,) = map_daily(steps, calories, USER, TZ)
+    assert row["active_kcal"] == 7
+
+
+def test_equal_step_counts_keep_the_latest_update_regardless_of_order():
+    stamp = 1767315600
+    band = item({"steps": 100, "distance": 73}, stamp, sid="band", update_time=stamp + 30)
+    phone = item({"steps": 100, "distance": 64}, stamp, sid="phone", update_time=stamp + 10)
+    for samples in ([band, phone], [phone, band]):
+        (row,) = map_daily(samples, [], USER, TZ)
+        assert (row["steps"], row["distance_m"]) == (100, 73)
+
+
 def test_daily_activity_never_invents_a_zero_day():
     rows = map_daily([], [], USER, TZ)
     assert rows == []

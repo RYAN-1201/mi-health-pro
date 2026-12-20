@@ -52,12 +52,17 @@ class Diagnostics:
             sql += " LIMIT ?"
             params.append(limit)
         rows = self.db.query(sql, params)
+        activity_keys = {row["source_key"] for row in rows} if data_type == "daily_activity" else set()
         items: list[dict] = []
         for row in rows:
             item = self._loads(row["payload"])
             if item is None:
                 continue
             key = str(row.get("source_key") or "")
+            # A backfill can supersede an old series|time record with a lower
+            # value for the same device. Keep legacy records until then.
+            if item.get("sid") and f"{key}|{item['sid']}" in activity_keys:
+                continue
             # Newer rows are "<series>|<natural key>"; older ones had no series.
             item["__source"] = key.split("|", 1)[0] if "|" in key else None
             items.append(item)
