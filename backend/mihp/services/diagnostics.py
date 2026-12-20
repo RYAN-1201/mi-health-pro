@@ -53,6 +53,7 @@ class Diagnostics:
             params.append(limit)
         rows = self.db.query(sql, params)
         items: list[dict] = []
+        sleep_keys = {row["source_key"] for row in rows} if data_type == "sleep" else set()
         for row in rows:
             item = self._loads(row["payload"])
             if item is None:
@@ -60,6 +61,14 @@ class Diagnostics:
             key = str(row.get("source_key") or "")
             # Newer rows are "<series>|<natural key>"; older ones had no series.
             item["__source"] = key.split("|", 1)[0] if "|" in key else None
+            # A device-specific backfill supersedes the old time-only sleep key.
+            if sleep_keys and item.get("sid"):
+                anchor = item.get("time")
+                device_key = f"{anchor}|{item['sid']}"
+                if key in (str(anchor), f"sleep|{anchor}") and (
+                    device_key in sleep_keys or f"sleep|{device_key}" in sleep_keys
+                ):
+                    continue
             items.append(item)
         return items
 
@@ -148,14 +157,14 @@ class Diagnostics:
                 (user_id, data_type),
             ) or 0
             stored = self.db.scalar(
-                f"SELECT COUNT(*) FROM {spec.name} WHERE user_id = ?", (user_id,)
+                f"SELECT COUNT(*) FROM {spec.read_table} WHERE user_id = ?", (user_id,)
             ) or 0
             last_raw = self.db.scalar(
                 "SELECT MAX(fetched_at) FROM raw_records WHERE user_id = ? AND data_type = ?",
                 (user_id, data_type),
             )
             newest = self.db.scalar(
-                f"SELECT MAX({spec.time_column}) FROM {spec.name} WHERE user_id = ?",
+                f"SELECT MAX({spec.time_column}) FROM {spec.read_table} WHERE user_id = ?",
                 (user_id,),
             )
 
