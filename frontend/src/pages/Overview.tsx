@@ -110,15 +110,21 @@ export default function OverviewPage() {
     <Shell title="摘要" subtitle={subtitle} action={action}>
       {!hasAnyData ? (
         <Card className="mb-4">
-          <Empty
-            title="还没有同步到数据"
-            note="后台正在回填历史数据。如果刚刚登录，第一次同步通常需要几分钟。"
-            action={
-              <Button onClick={() => void triggerSync()} loading={syncing}>
-                立即同步
-              </Button>
-            }
-          />
+          {today > isoDay() ? (
+            <Empty title="这一天还没到" note="选择今天或更早的日期查看数据。" />
+          ) : today < isoDay() ? (
+            <Empty title="这一天没有记录" note="小米云端没有这一天的步数、心率、睡眠或血氧数据。" />
+          ) : (
+            <Empty
+              title="还没有同步到数据"
+              note="后台正在回填历史数据。如果刚刚登录，第一次同步通常需要几分钟。"
+              action={
+                <Button onClick={() => void triggerSync()} loading={syncing}>
+                  立即同步
+                </Button>
+              }
+            />
+          )}
         </Card>
       ) : null}
 

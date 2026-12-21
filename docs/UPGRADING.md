@@ -46,6 +46,11 @@ docker compose exec api python -m mihp.cli reparse sleep      # 只重解析睡�
   上游没有的文件记为 missing 不再请求，失败的最多重试 3 次。
 - `mihp reparse workout_files` 可用已保存的文件离线重建样本与轨迹。
 
+### schema 6
+
+- 记录文件末尾可能带一个 0 样本的空段（实测 v5 骑行），此前会导致整份文件判为无法解析。
+  升级时用已保存的文件自动离线重新解析，不请求小米。
+
 ## 标准升级流程
 
 ```bash

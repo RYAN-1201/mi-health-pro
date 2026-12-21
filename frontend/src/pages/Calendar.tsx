@@ -6,7 +6,7 @@ import { useApp } from "../lib/context";
 import { Card, Empty, Spinner } from "../components/ui";
 import { Freshness } from "../components/Freshness";
 import { PageHeader } from "../components/AppShell";
-import { fmtDayWithWeek, fmtDurationShort, fmtInt, isoMonth } from "../lib/format";
+import { fmtDayWithWeek, fmtDurationShort, fmtInt, isoDay, isoMonth } from "../lib/format";
 import { IconChevron, IconRun } from "../components/Icons";
 
 const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
@@ -32,7 +32,15 @@ export default function CalendarPage() {
   const maxSteps = Math.max(1, ...days.map((day) => day.steps ?? 0));
   const first = days[0]?.date ? new Date(`${days[0].date}T12:00:00`) : null;
   const offset = first ? (first.getDay() + 6) % 7 : 0;
-  const active = days.find((day) => day.date === selected) ?? days[days.length - 1];
+  const todayIso = isoDay();
+  const pastDays = days.filter((day) => day.date <= todayIso);
+  // Default: today when it is in this month, otherwise the last day with data
+  // (never a future day, which has nothing to show).
+  const fallback =
+    days.find((day) => day.date === todayIso) ??
+    [...pastDays].reverse().find((day) => day.steps || day.sleep_minutes || day.workouts) ??
+    pastDays[pastDays.length - 1];
+  const active = days.find((day) => day.date === selected) ?? fallback;
 
   return (
     <>
@@ -82,11 +90,17 @@ export default function CalendarPage() {
               const intensity = day.steps ? Math.min(1, day.steps / maxSteps) : 0;
               const isSelected = active?.date === day.date;
               const hasData = Boolean(day.steps || day.sleep_minutes || day.workouts);
+              const isFuture = day.date > todayIso;
+              const isToday = day.date === todayIso;
               return (
                 <button
                   key={day.date}
                   onClick={() => setSelected(day.date)}
-                  className="tap relative flex aspect-square flex-col items-center justify-center rounded-xl border text-[13px]"
+                  disabled={isFuture}
+                  aria-current={isToday ? "date" : undefined}
+                  className={`relative flex aspect-square flex-col items-center justify-center rounded-xl border text-[13px] ${
+                    isFuture ? "cursor-default opacity-40" : "tap"
+                  }`}
                   style={{
                     borderColor: isSelected ? "var(--accent)" : "transparent",
                     background: hasData
@@ -94,7 +108,12 @@ export default function CalendarPage() {
                       : "var(--card-2)",
                   }}
                 >
-                  <span className={`num font-medium ${hasData ? "" : "faint"}`}>{number}</span>
+                  <span
+                    className={`num font-medium ${hasData ? "" : "faint"}`}
+                    style={isToday ? { color: "var(--accent)" } : undefined}
+                  >
+                    {number}
+                  </span>
                   {day.steps ? (
                     <span className="num mt-0.5 text-[9px] leading-none faint">
                       {day.steps >= 10000 ? `${Math.round(day.steps / 1000)}k` : day.steps}

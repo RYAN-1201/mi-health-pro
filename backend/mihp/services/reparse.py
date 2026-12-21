@@ -186,6 +186,14 @@ def apply_pending_reparse(db: Database, settings: Settings) -> None:
             logger.exception("原始数据按设备重新建键失败，下次启动重试")
             return
         done.append("raw_device_keys")
+    if "workout_files" in pending:
+        from .workout_files import reparse_workout_files
+
+        try:
+            logger.info("用已保存的运动明细文件重新解析：%s", reparse_workout_files(db))
+            done.append("workout_files")
+        except Exception:  # noqa: BLE001 - keep it queued, retry next start
+            logger.exception("运动明细文件重新解析失败，下次启动重试")
     for data_type in [name for name in pending if name in REPARSABLE]:
         try:
             result = reparse_from_raw(db, settings, data_type)

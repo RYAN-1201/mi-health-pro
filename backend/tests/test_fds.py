@@ -154,3 +154,10 @@ def test_gps_invalid_fixes_do_not_shift_or_fabricate():
 
 def test_gps_unknown_version_is_not_guessed():
     assert fds.parse_gps(gps_header(5) + b"\x00" * 40) is None
+
+
+def test_trailing_empty_segment_is_skipped():
+    # Real v5 ride files end with a zero-count segment repeating the start time.
+    empty = le(0) + le(START) + it_summary(3)
+    data = record([segment([100, 101], START, 3), empty])
+    assert heart_rate(fds.parse_record(data)) == [(START, 100), (START + 1, 101)]

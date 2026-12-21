@@ -182,7 +182,7 @@ def test_upgrade_adds_columns_and_reparses_sleep_from_raw(settings):
     db.save_raw("u1", "sleep", [raw], source="sleep")
     assert set(db.pending_reparse()) == {
         "sleep", "workouts", "daily_activity", "heart_rate", "abnormal_heart_beat",
-        "raw_device_keys",
+        "raw_device_keys", "workout_files",
     }
     apply_pending_reparse(db, settings)
     assert db.pending_reparse() == []

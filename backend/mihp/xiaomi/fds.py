@@ -360,6 +360,13 @@ def _parse_segments(
             return None
         count = _u32(data, offset + pause_len)
         seg_start = _u32(data, offset + pause_len + 4)
+        if count == 0:
+            # Empty segment (seen at the end of real v5 ride files, repeating the
+            # first start time). It holds no samples, so it is skipped rather
+            # than failing the time-order check.
+            offset += header
+            segments += 1
+            continue
         if seg_start > 1_000_000_000:
             start = seg_start
         elif not state["seen"] and state["file_start"] > 1_000_000_000:
