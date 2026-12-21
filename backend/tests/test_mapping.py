@@ -6,6 +6,7 @@ from mihp.xiaomi.mapping import (
     map_abnormal,
     map_body,
     map_daily,
+    map_activity_minutes,
     map_heart_rate,
     map_resting_heart_rate,
     map_sleep,
@@ -217,3 +218,37 @@ def test_sleep_snapshots_of_one_night_collapse_to_the_most_complete():
     rows = map_sleep([snapshot(1767319200), snapshot(1767312000)], USER, TZ)
     assert len(rows) == 1
     assert rows[0]["time_asleep_minutes"] == 180
+
+
+def test_activity_minutes_keep_both_series_and_leave_gaps_null():
+    steps = [item({"steps": 25, "distance": 18, "calories": 2}, 1767312000)]
+    calories = [item({"calories": 3}, 1767312000), item({"calories": 1}, 1767312060)]
+    rows = map_activity_minutes(steps, calories, USER, TZ)
+    assert [(r["steps"], r["distance_m"], r["calories_kcal"], r["step_calories_kcal"]) for r in rows] == [
+        (25, 18.0, 3.0, 2.0),
+        (None, None, 1.0, None),
+    ]
+    assert rows[0]["local_date"] == "2026-01-02"
+
+
+def test_abnormal_heart_beat_keeps_threshold():
+    rows = map_abnormal(
+        [item({"start_time": 1767315600, "end_time": 1767315900, "threshold": 120}, 1767315600)],
+        USER,
+        TZ,
+    )
+    assert rows[0]["threshold"] == 120
+
+
+def test_activity_minutes_keep_devices_apart_and_zero_is_a_value():
+    steps = [
+        item({"steps": 0, "distance": 0, "calories": 0}, 1767312000, sid="band"),
+        item({"steps": 25}, 1767312000, sid="xiaomiwear_app"),
+    ]
+    rows = map_activity_minutes(steps, [], USER, TZ)
+    assert [(r["device"], r["steps"]) for r in rows] == [("band", 0), ("xiaomiwear_app", 25)]
+
+
+def test_heart_rate_keeps_raw_type_zero():
+    rows = map_heart_rate([item({"bpm": 60, "type": 0}, 1767312000)], USER, TZ)
+    assert rows[0]["raw_type"] == 0

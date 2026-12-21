@@ -112,6 +112,24 @@ export type DayActivity = {
   collected_at?: string | null;
 };
 
+export type ActivityMinute = {
+  ts: string;
+  steps: number | null;
+  distance_m: number | null;
+  calories_kcal: number | null;
+};
+
+export type ActivityMinutes = {
+  date: string;
+  minutes: ActivityMinute[];
+  summary: {
+    steps: number | null;
+    distance_m: number | null;
+    calories_kcal: number | null;
+    active_minutes: number | null;
+  };
+};
+
 export type SleepStage = { stage: "deep" | "light" | "rem" | "awake" | "unknown"; minutes: number };
 
 export type SleepSegment = { start_at: string; end_at: string; stage: SleepStage["stage"] };
@@ -171,6 +189,48 @@ export type Workout = {
   details: Record<string, unknown> | null;
 };
 
+export type WorkoutSample = {
+  ts: string;
+  heart_rate: number | null;
+  calorie_tick: number | null;
+  fields: Record<string, number>;
+};
+
+export type WorkoutTrackPoint = {
+  ts: string;
+  lat: number;
+  lon: number;
+  altitude_m: number | null;
+  speed_mps: number | null;
+  accuracy_m: number | null;
+  hdop: number | null;
+  gps_source: string | number | null;
+};
+
+export type WorkoutFile = {
+  file_type: "record" | "gps" | "recovery" | string;
+  status: "ok" | "missing" | "error" | string;
+  parsed: boolean;
+  proto: number | null;
+  version: number | null;
+  bytes: number | null;
+};
+
+export type WorkoutDetail = {
+  workout_id: string;
+  every_seconds: number;
+  samples: WorkoutSample[];
+  track: WorkoutTrackPoint[];
+  files: WorkoutFile[];
+  summary: {
+    samples: number;
+    track_points: number;
+    heart_rate_avg: number | null;
+    heart_rate_max: number | null;
+    heart_rate_min: number | null;
+  };
+};
+
 export type BodyMeasurement = {
   id: string;
   ts: string;
@@ -212,7 +272,7 @@ export type Overview = {
     steps: number;
     distance_m: number;
     active_kcal: number;
-    active_minutes: number;
+    active_minutes: number | null;
     goals: Record<string, number>;
     rings: { steps: number; active_kcal: number; active_minutes: number };
   };
@@ -300,6 +360,7 @@ export const api = {
   overview: (date?: string) => request<Overview>(`/overview${query({ date })}`),
   daily: (start?: string, end?: string) =>
     request<{ days: DayActivity[]; start: string; end: string }>(`/daily${query({ start, end })}`),
+  activityMinutes: (date: string) => request<ActivityMinutes>(`/activity/minutes${query({ date })}`),
   heartRate: (start?: string, end?: string, sampleType?: string, limit?: number) =>
     request<{ samples: HeartSample[]; summary: HeartSummary; start: string; end: string }>(
       `/heart-rate${query({ start, end, sample_type: sampleType, limit })}`
@@ -320,6 +381,8 @@ export const api = {
     request<{ workouts: Workout[]; summary: Record<string, unknown>; start: string; end: string }>(
       `/workouts${query({ start, end })}`
     ),
+  workoutDetail: (id: string, every?: number) =>
+    request<WorkoutDetail>(`/workouts/${encodeURIComponent(id)}/detail${query({ every })}`),
   body: (start?: string, end?: string) =>
     request<{ measurements: BodyMeasurement[]; latest: BodyMeasurement | null; start: string; end: string }>(
       `/body${query({ start, end })}`

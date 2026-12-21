@@ -101,9 +101,11 @@ export const SLEEP_STAGE_LABELS: Record<string, string> = {
 };
 
 export const SLEEP_STAGE_COLORS: Record<string, string> = {
+  // Deep (dark indigo) and light (pale cyan) sit at opposite ends of lightness;
+  // REM takes a separate hue (orchid) so it never blends into either.
   deep: "#5E5CE6",
-  light: "#5AC8FA",
-  rem: "#32ADE6",
+  light: "#64D2FF",
+  rem: "#D77BE8",
   awake: "#FF9F0A",
   unknown: "#8E8E93",
 };

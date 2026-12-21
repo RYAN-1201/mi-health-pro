@@ -20,9 +20,15 @@ def build_services(settings: Settings):
     return db, auth, client, engine
 
 
-def init_storage(db: Database, settings: Settings) -> None:
-    """Create / migrate the schema, then apply any queued raw re-derivation."""
+def init_storage(db: Database, settings: Settings, *, reparse: bool = True) -> None:
+    """Create / migrate the schema, then apply any queued raw re-derivation.
+
+    The API passes ``reparse=False``: re-deriving years of minute data can
+    take a while and must not hold up the web server's health check. The
+    worker (and the CLI) do it instead.
+    """
     from .services.reparse import apply_pending_reparse
 
     db.init()
-    apply_pending_reparse(db, settings)
+    if reparse:
+        apply_pending_reparse(db, settings)

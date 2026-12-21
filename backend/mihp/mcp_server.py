@@ -79,6 +79,12 @@ def build_mcp(
         return query.daily(start_date, end_date)
 
     @mcp.tool()
+    def activity_minutes(date: str) -> dict:
+        """查询某一天逐分钟的步数、距离（米）、卡路里。日期格式 YYYY-MM-DD。
+        只返回上游有数据的分钟，缺失的分钟表示没有数据而不是 0。"""
+        return query.activity_minutes(date)
+
+    @mcp.tool()
     def heart_rate(
         start_date: str,
         end_date: str,
@@ -112,6 +118,15 @@ def build_mcp(
     def workouts(start_date: str, end_date: str) -> dict:
         """查询运动记录列表与汇总（时长、距离、卡路里、心率）。"""
         return query.workouts(start_date, end_date)
+
+    @mcp.tool()
+    def workout_detail(workout_id: str, every_seconds: int = 10) -> dict:
+        """查询单次运动的逐秒明细与 GPS 轨迹。workout_id 取自 workouts 返回的 id。
+        every_seconds 为抽样间隔（默认每 10 秒一个点，1 为全部逐秒数据）。
+        samples 含 heart_rate、calorie_tick 以及 fields（记录文件里全部维度的原值，
+        键为维度编号，5=心率，2=卡路里计数）；track 含经纬度、海拔、速度、精度。"""
+        result = query.workout_detail(workout_id, every_seconds)
+        return result or {"status": "error", "error": "workout not found"}
 
     @mcp.tool()
     def body_measurements(start_date: str, end_date: str) -> dict:

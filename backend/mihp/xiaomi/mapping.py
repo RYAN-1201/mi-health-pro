@@ -98,6 +98,23 @@ def _int(value: Any) -> int | None:
 
 
 
+
+def _exact_num(value: Any) -> float | None:
+    """Like _num but keeps 0: for fields where zero is a real upstream value."""
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _exact_int(value: Any) -> int | None:
+    parsed = _exact_num(value)
+    return None if parsed is None else int(parsed)
+
+
 # --- daily activity --------------------------------------------------------
 
 
@@ -170,6 +187,55 @@ def map_daily(
     return rows
 
 
+def map_activity_minutes(
+    steps_items: Iterable[dict], calorie_items: Iterable[dict], user_id: str, tz: str
+) -> list[dict]:
+    """One row per device per upstream minute slice, both series merged.
+
+    A minute only exists if upstream reported it, and a series it did not
+    report stays NULL, so "no data" and "zero steps" remain distinguishable.
+    Devices are kept apart (band and phone app can both report a minute).
+    """
+    rows: dict[tuple[str, int], dict[str, Any]] = {}
+
+    def row_for(item: dict) -> dict[str, Any] | None:
+        when = _record_dt(item)
+        if when is None:
+            return None
+        device = str(item.get("sid") or "")
+        stamp = int(when.timestamp())
+        key = (device, stamp)
+        row = rows.get(key)
+        if row is None:
+            row = rows[key] = {
+                "user_id": user_id,
+                "id": f"mi:min:{device}:{stamp}",
+                "ts": iso_utc(when),
+                "local_date": local_date(when, tz),
+                "device": device or None,
+                "steps": None,
+                "distance_m": None,
+                "calories_kcal": None,
+                "step_calories_kcal": None,
+            }
+        return row
+
+    for item in steps_items:
+        row = row_for(item)
+        if row is None:
+            continue
+        payload = _payload(item)
+        row["steps"] = _exact_int(payload.get("steps"))
+        row["distance_m"] = _exact_num(payload.get("distance"))
+        row["step_calories_kcal"] = _exact_num(payload.get("calories"))
+    for item in calorie_items:
+        row = row_for(item)
+        if row is None:
+            continue
+        row["calories_kcal"] = _exact_num(_payload(item).get("calories"))
+    return [rows[key] for key in sorted(rows, key=lambda k: (k[1], k[0]))]
+
+
 # --- heart rate ------------------------------------------------------------
 
 
@@ -190,6 +256,7 @@ def map_heart_rate(items: Iterable[dict], user_id: str, tz: str) -> list[dict]:
             "local_date": local_date(when, tz),
             "bpm": bpm,
             "sample_type": sample_type,
+            "raw_type": _exact_int(payload.get("type")),
         }
     return list(rows.values())
 
@@ -511,6 +578,7 @@ def map_abnormal(items: Iterable[dict], user_id: str, tz: str) -> list[dict]:
             "end_at": iso_utc(end),
             "local_date": local_date(start, tz),
             "duration_seconds": int(seconds),
+            "threshold": _exact_int(payload.get("threshold")),
         }
     return list(rows.values())
 

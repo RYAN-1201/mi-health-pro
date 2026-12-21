@@ -3,7 +3,7 @@ import { api } from "../lib/api";
 import { useApi } from "../lib/useApi";
 import { useApp } from "../lib/context";
 import { Card, Empty, Badge, Button, Spinner } from "../components/ui";
-import { BarChart, LevelBar, Rings, SleepStages, Sparkline } from "../components/Charts";
+import { BarChart, DaySteps, LevelBar, Rings, SleepStages, Sparkline } from "../components/Charts";
 import { Freshness } from "../components/Freshness";
 import { PageHeader } from "../components/AppShell";
 import {
@@ -29,6 +29,7 @@ export default function OverviewPage() {
   const overview = useApi(() => api.overview(today), [today, refreshKey]);
   const week = useApi(() => api.daily(weekStart, today), [weekStart, today, refreshKey]);
   const heart = useApi(() => api.heartRate(today, today, undefined, 500), [today, refreshKey]);
+  const minutes = useApi(() => api.activityMinutes(today), [today, refreshKey]);
 
   const data = overview.data;
   const configured = status?.account.configured ?? false;
@@ -148,11 +149,32 @@ export default function OverviewPage() {
               <div className="label" style={{ color: "#0A84FF" }}>
                 活动时间
               </div>
-              <div className="display mt-1">{fmtInt(activity?.active_minutes ?? 0)}</div>
+              <div className="display mt-1">{activity?.active_minutes == null ? "—" : fmtInt(activity.active_minutes)}</div>
               <div className="faint mt-1 text-[12px]">分钟 · 目标 {fmtInt(activity?.goals.active_minutes)}</div>
             </div>
           </div>
         </div>
+      </Card>
+
+      {/* steps through the day (minute-level, binned) */}
+      <Card className="rise rise-2 mt-4">
+        <div className="mb-4 flex items-baseline justify-between gap-3">
+          <h3 className="text-[15px] font-semibold">当日步数分布</h3>
+          {minutes.data?.minutes.length ? (
+            <span className="faint text-[12px]">每 15 分钟</span>
+          ) : null}
+        </div>
+        {minutes.loading && !minutes.data ? (
+          <div className="flex h-[132px] items-center justify-center">
+            <Spinner />
+          </div>
+        ) : minutes.data?.minutes.length ? (
+          <DaySteps date={today} minutes={minutes.data.minutes} />
+        ) : (
+          <p className="faint py-6 text-center text-[13px]">
+            {minutes.error ? "暂时无法读取分钟级步数" : "这一天没有分钟级步数记录"}
+          </p>
+        )}
       </Card>
 
       {/* 7 day steps */}

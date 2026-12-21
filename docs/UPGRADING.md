@@ -28,6 +28,24 @@ docker compose exec api python -m mihp.cli reparse sleep      # 只重解析睡�
 - `sleep_sessions` 新增 `segments`（逐段睡眠曲线）与 `details`（上游全部字段：睡眠心率、HRV、血氧、呼吸率等）。
 - `workouts.details` 改为保留上游全部字段，不再按白名单筛选。
 
+### schema 4（分钟级活动与多设备原始数据）
+
+- 新增 `activity_minutes`：逐分钟、逐设备的步数、距离、卡路里（两路上游卡路里都保留）。
+- `raw_records` 的去重键加入设备：`<series>|<sid>|<time>`。此前同一分钟有多台设备上报时
+  （如手环 + 手机 App），只会保留其中一台。升级时存量键就地改写，并自动为
+  `daily_activity` / `heart_rate` 排一次历史回填，从小米重新拉取被覆盖的部分。
+- 每日总数仍以同步时（全部设备）计算的结果为准，重解析只重建分钟表，不改每日总数。
+- 心率保留上游 `type` 原值（`raw_type`），异常心跳保留 `threshold`；0 不再被当作缺失。
+- 重解析在后台同步进程中执行，不阻塞网页启动。
+
+### schema 5（运动逐秒明细与 GPS 轨迹）
+
+- 新增 `workout_files`（解密后的原始文件）、`workout_samples`（逐秒样本，含全部维度原值）、
+  `workout_track`（GPS 轨迹）。
+- 每次运动同步后自动补拉缺明细的运动，每轮最多 15 次运动，历史会在几轮同步内补齐；
+  上游没有的文件记为 missing 不再请求，失败的最多重试 3 次。
+- `mihp reparse workout_files` 可用已保存的文件离线重建样本与轨迹。
+
 ## 标准升级流程
 
 ```bash

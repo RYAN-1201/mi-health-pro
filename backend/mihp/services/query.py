@@ -199,6 +199,52 @@ class QueryService:
             {"days": rows, "start": start, "end": end}, user_id, ["daily_activity"], as_of
         )
 
+    def activity_minutes(self, day: str | None = None) -> dict:
+        """Per-minute steps / distance / calories for one local day.
+
+        Only minutes upstream reported are returned; gaps mean no data.
+        ``calories_kcal`` prefers the dedicated calories series and falls back
+        to the calories carried by the steps series.
+        """
+        user_id = self._user_id()
+        day = day or today(self.settings.timezone)
+        empty = {"date": day, "minutes": [], "summary": {}}
+        if user_id is None:
+            return self._ok(empty, None, [], None)
+        rows = self.db.query(
+            # Devices are summed per minute, the same way day totals are.
+            "SELECT ts, SUM(steps) AS steps, SUM(distance_m) AS distance_m, "
+            "SUM(calories_kcal) AS calories_kcal, "
+            "SUM(step_calories_kcal) AS step_calories_kcal "
+            "FROM activity_minutes WHERE user_id = ? AND local_date = ? "
+            "GROUP BY ts ORDER BY ts",
+            (user_id, day),
+        )
+        minutes = [
+            {
+                "ts": row["ts"],
+                "steps": row["steps"],
+                "distance_m": row["distance_m"],
+                "calories_kcal": row["calories_kcal"]
+                if row["calories_kcal"] is not None
+                else row["step_calories_kcal"],
+            }
+            for row in rows
+        ]
+        summary = {
+            "steps": sum(m["steps"] or 0 for m in minutes),
+            "distance_m": round(sum(m["distance_m"] or 0 for m in minutes), 1),
+            "calories_kcal": round(sum(m["calories_kcal"] or 0 for m in minutes), 1),
+            "active_minutes": sum(1 for m in minutes if m["steps"]),
+        }
+        as_of = minutes[-1]["ts"] if minutes else None
+        return self._ok(
+            {"date": day, "minutes": minutes, "summary": summary},
+            user_id,
+            ["daily_activity"],
+            as_of,
+        )
+
     def overview(self, day: str | None = None) -> dict:
         user_id = self._user_id()
         day = day or today(self.settings.timezone)
@@ -210,7 +256,12 @@ class QueryService:
         )
         steps = int(activity["steps"]) if activity else 0
         kcal = float(activity["active_kcal"]) if activity else 0.0
-        active_minutes = int(activity["active_minutes"] or 0) if activity else 0
+        # Upstream has no "active minutes"; keep it unknown instead of a fake 0.
+        active_minutes = (
+            int(activity["active_minutes"])
+            if activity and activity["active_minutes"] is not None
+            else None
+        )
 
         heart = self.db.query(
             "SELECT ts, bpm, sample_type FROM heart_rate_samples "
@@ -259,7 +310,7 @@ class QueryService:
                 "rings": {
                     "steps": min(1.0, steps / DEFAULT_GOALS["steps"]),
                     "active_kcal": min(1.0, kcal / DEFAULT_GOALS["active_kcal"]),
-                    "active_minutes": min(1.0, active_minutes / DEFAULT_GOALS["active_minutes"]),
+                    "active_minutes": min(1.0, (active_minutes or 0) / DEFAULT_GOALS["active_minutes"]),
                 },
             },
             "heart": {
@@ -602,6 +653,83 @@ class QueryService:
         row.pop("user_id", None)
         row["details"] = parse_json_column(row.get("details"))
         return self._ok({"workout": row}, user_id, ["workouts"], row["start_at"])
+
+    def workout_detail(self, workout_id: str, every: int = 1) -> dict | None:
+        """Per-second samples and GPS track of one workout.
+
+        ``every`` thins both series to one point per N seconds (by keeping the
+        first sample of each bucket; values are never averaged or invented).
+        Each sample carries ``fields``: every stored dimension of the record
+        file by its numeric type id (5 = heart rate, 2 = calorie tick).
+        """
+        user_id = self._user_id()
+        if user_id is None:
+            return None
+        row = self.db.query_one(
+            "SELECT id, start_at FROM workouts WHERE user_id = ? AND (id = ? OR workout_id = ?)",
+            (user_id, workout_id, workout_id),
+        )
+        if row is None:
+            return None
+        wid = row["id"]
+        every = max(1, int(every))
+        samples = self.db.query(
+            "SELECT ts, heart_rate, calorie_tick, fields FROM workout_samples "
+            "WHERE user_id = ? AND workout_id = ? ORDER BY ts",
+            (user_id, wid),
+        )
+        track = self.db.query(
+            "SELECT ts, lat, lon, altitude_m, speed_mps, accuracy_m, hdop, gps_source "
+            "FROM workout_track WHERE user_id = ? AND workout_id = ? ORDER BY ts",
+            (user_id, wid),
+        )
+
+        def thin(rows: list[dict]) -> list[dict]:
+            if every == 1:
+                return rows
+            out, last_bucket = [], None
+            for item in rows:
+                stamp = parse_dt(item["ts"])
+                bucket = int(stamp.timestamp()) // every if stamp else None
+                if bucket != last_bucket:
+                    out.append(item)
+                    last_bucket = bucket
+            return out
+
+        for sample in samples:
+            sample["fields"] = parse_json_column(sample["fields"]) or {}
+        heart = [s["heart_rate"] for s in samples if s["heart_rate"] is not None]
+        files = [
+            {
+                "file_type": {0: "record", 2: "gps", 3: "recovery"}.get(ft, str(ft)),
+                "status": state["status"],
+                "parsed": bool(state["parsed"]),
+                "proto": state["proto"],
+                "version": state["version"],
+                "bytes": state["size"],
+            }
+            for ft, state in sorted(self.db.workout_file_states(user_id, wid).items())
+        ]
+        summary = {
+            "samples": len(samples),
+            "track_points": len(track),
+            "heart_rate_avg": round(sum(heart) / len(heart), 1) if heart else None,
+            "heart_rate_max": max(heart) if heart else None,
+            "heart_rate_min": min(heart) if heart else None,
+        }
+        return self._ok(
+            {
+                "workout_id": wid,
+                "every_seconds": every,
+                "samples": thin(samples),
+                "track": thin(track),
+                "files": files,
+                "summary": summary,
+            },
+            user_id,
+            ["workouts"],
+            row["start_at"],
+        )
 
     # --- body ----------------------------------------------------------------
 

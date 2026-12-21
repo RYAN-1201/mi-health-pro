@@ -130,7 +130,7 @@ export default function SleepPage() {
           <p className="faint mt-1 text-[12px]">基于所选区间的夜间会话</p>
           <div className="mt-5 space-y-4">
             <Row label="平均睡眠" value={summary?.avg_asleep_minutes ? fmtDuration(summary.avg_asleep_minutes) : "—"} />
-            <Row label="平均评分" value={summary?.avg_score ? `${summary.avg_score}` : "—"} />
+            {summary?.avg_score ? <Row label="平均评分" value={`${summary.avg_score}`} /> : null}
             <Row label="平均效率" value={summary?.avg_efficiency ? pct(summary.avg_efficiency, 0) : "—"} />
             <Row label="平均入睡" value={avgBedtime} />
             <Row
@@ -187,7 +187,9 @@ export default function SleepPage() {
                     </div>
                     <div className="text-right">
                       <div className="num text-[15px] font-semibold">{fmtDurationShort(session.time_asleep_minutes)}</div>
-                      <div className="faint text-[11px]">{session.sleep_score ? `${session.sleep_score} 分` : "无评分"}</div>
+                      {session.sleep_score ? (
+                        <div className="faint text-[11px]">评分 {session.sleep_score}</div>
+                      ) : null}
                     </div>
                   </div>
                   <div className="mt-3">

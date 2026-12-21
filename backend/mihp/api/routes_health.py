@@ -66,6 +66,14 @@ def daily(
     return query.daily(_guard(start, "start"), _guard(end, "end"))
 
 
+@router.get("/activity/minutes")
+def activity_minutes(
+    date: str | None = Query(default=None, description="YYYY-MM-DD, defaults to today"),
+    query: QueryService = Depends(get_query),
+) -> dict:
+    return query.activity_minutes(_guard(date, "date"))
+
+
 @router.get("/heart-rate")
 def heart_rate(
     start: str | None = None,
@@ -119,6 +127,19 @@ def workouts(
     _: Any = Depends(current_principal),
 ) -> dict:
     return query.workouts(_guard(start, "start"), _guard(end, "end"))
+
+
+@router.get("/workouts/{workout_id}/detail")
+def workout_detail(
+    workout_id: str,
+    every: int = Query(default=1, ge=1, le=3600, description="one point per N seconds"),
+    query: QueryService = Depends(get_query),
+    _: Any = Depends(current_principal),
+) -> dict:
+    result = query.workout_detail(workout_id, every)
+    if result is None:
+        raise HTTPException(status_code=404, detail="workout not found")
+    return result
 
 
 @router.get("/workouts/{workout_id}")

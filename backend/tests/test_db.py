@@ -180,7 +180,10 @@ def test_upgrade_adds_columns_and_reparses_sleep_from_raw(settings):
     db = Database(settings.db_path)
     db.init()
     db.save_raw("u1", "sleep", [raw], source="sleep")
-    assert db.pending_reparse() == ["sleep", "workouts"]
+    assert set(db.pending_reparse()) == {
+        "sleep", "workouts", "daily_activity", "heart_rate", "abnormal_heart_beat",
+        "raw_device_keys",
+    }
     apply_pending_reparse(db, settings)
     assert db.pending_reparse() == []
 
@@ -195,3 +198,83 @@ def test_upgrade_adds_columns_and_reparses_sleep_from_raw(settings):
     # A second start does nothing more.
     db.init()
     assert db.pending_reparse() == []
+
+
+def test_reparse_daily_activity_builds_minutes_and_day_totals(settings, db):
+    import json
+
+    from mihp.services.reparse import reparse_from_raw
+
+    def raw(key: str, ts: int, value: dict) -> dict:
+        return {"sid": "d", "key": key, "time": ts, "zone_offset": 28800, "value": json.dumps(value)}
+
+    base = 1767312000  # 2026-01-02 08:00 +08:00
+    db.save_raw(
+        "u1",
+        "daily_activity",
+        [
+            raw("steps", base, {"steps": 30, "distance": 20, "calories": 2}),
+            raw("steps", base + 60, {"steps": 12, "distance": 8, "calories": 1}),
+        ],
+        source="steps",
+    )
+    db.save_raw(
+        "u1",
+        "daily_activity",
+        [raw("calories", base, {"calories": 3}), raw("calories", base + 120, {"calories": 1})],
+        source="calories",
+    )
+    db.save_raw(
+        "u1",
+        "heart_rate",
+        [{"sid": "d", "key": "heart_rate", "time": base, "zone_offset": 28800,
+          "value": json.dumps({"bpm": 70, "type": 1})}],
+        source="heart_rate",
+    )
+
+    reparse_from_raw(db, settings, "daily_activity")
+    reparse_from_raw(db, settings, "heart_rate")
+
+    minutes = db.query("SELECT * FROM activity_minutes ORDER BY ts")
+    assert [(m["steps"], m["calories_kcal"], m["step_calories_kcal"]) for m in minutes] == [
+        (30, 3.0, 2.0),
+        (12, None, 1.0),
+        (None, 1.0, None),
+    ]
+    # Day totals come from sync (all devices), never from raw re-derivation.
+    assert db.query_one("SELECT COUNT(*) AS n FROM daily_activity")["n"] == 0
+    hr = db.query_one("SELECT sample_type, raw_type FROM heart_rate_samples")
+    assert (hr["sample_type"], hr["raw_type"]) == ("active", 1)
+
+
+def test_raw_keeps_every_device_for_the_same_minute(db):
+    import json
+
+    def raw(sid: str, steps: int) -> dict:
+        return {"sid": sid, "key": "steps", "time": 1767312000, "value": json.dumps({"steps": steps})}
+
+    db.save_raw("u1", "daily_activity", [raw("band", 30), raw("xiaomiwear_app", 25)], source="steps")
+    keys = sorted(r["source_key"] for r in db.query("SELECT source_key FROM raw_records"))
+    assert keys == ["steps|band|1767312000", "steps|xiaomiwear_app|1767312000"]
+
+
+def test_rekey_moves_legacy_keys_and_queues_refetch(settings, db):
+    import json
+
+    from mihp.services.reparse import rekey_and_queue_refetch
+
+    item = {"sid": "band", "key": "steps", "time": 1767312000, "value": json.dumps({"steps": 3})}
+    with db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO raw_records VALUES ('u1','daily_activity','steps|1767312000',?, 'x')",
+            (json.dumps(item),),
+        )
+    result = rekey_and_queue_refetch(db, settings)
+    assert result["rekeyed"] == 1
+    assert db.query_one("SELECT source_key FROM raw_records")["source_key"] == "steps|band|1767312000"
+    assert ("daily_activity", "2026-01-02") in result["refetch"]
+    job = db.query_one("SELECT mode, start_date FROM sync_jobs WHERE data_type = 'daily_activity'")
+    assert (job["mode"], job["start_date"]) == ("backfill", "2026-01-02")
+    # Saving the same upstream item again now hits the same key: no duplicate.
+    db.save_raw("u1", "daily_activity", [item], source="steps")
+    assert db.query_one("SELECT COUNT(*) AS n FROM raw_records")["n"] == 1

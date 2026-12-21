@@ -18,7 +18,7 @@ from ..db import TABLES, Database
 from ..timeutil import iso_utc, parse_dt, shift_days, today, zone
 from ..xiaomi import auth as auth_mod
 from ..xiaomi.client import MiCloudClient, MiCloudError, MiRateLimitError
-from ..xiaomi.mapping import map_daily, map_records, record_time
+from ..xiaomi.mapping import map_activity_minutes, map_daily, map_records, record_time
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +170,25 @@ class SyncEngine:
         items = buckets[0][1] if buckets else []
         return map_records(data_type, items, user_id, tz)
 
+    def _derived(
+        self, data_type: str, buckets: list[tuple[str, list[dict]]], user_id: str
+    ) -> list[tuple[str, list[dict]]]:
+        """Extra tables built from the same fetch (no additional requests)."""
+        if data_type == "daily_activity":
+            series = dict(buckets)
+            return [
+                (
+                    "activity_minutes",
+                    map_activity_minutes(
+                        series.get("steps", []),
+                        series.get("calories", []),
+                        user_id,
+                        self.settings.timezone,
+                    ),
+                )
+            ]
+        return []
+
     # --- cursor -----------------------------------------------------------
 
     def _cursor_from(self, data_type: str, rows: list[dict]) -> str | None:
@@ -238,6 +257,8 @@ class SyncEngine:
                         if items:
                             self.db.save_raw(user_id, data_type, items, source=source)
                     stats = self.db.upsert(data_type, rows)
+                    for table, derived in self._derived(data_type, buckets, user_id):
+                        self.db.upsert(table, derived)
                     chunk_cursor = self._cursor_from(data_type, rows)
                     if chunk_cursor and (cursor is None or chunk_cursor > cursor):
                         cursor = chunk_cursor
@@ -283,6 +304,16 @@ class SyncEngine:
             }
 
         self.db.mark_sync_success(user_id, data_type, cursor or self._cursor_from_db(data_type, user_id))
+        files: dict[str, int] | None = None
+        if data_type == "workouts":
+            # Detail files never fail the job: whatever is missing is retried
+            # on the next run, a bounded batch at a time.
+            from .workout_files import fetch_missing
+
+            try:
+                files = await fetch_missing(self.db, self.client, user_id)
+            except Exception:  # noqa: BLE001
+                logger.exception("运动明细下载失败，下次同步重试")
         return {
             "status": "ok",
             "data_type": data_type,
@@ -292,6 +323,7 @@ class SyncEngine:
             "records": total_records,
             "changed": total_changed,
             "chunks": len(ranges),
+            **({"detail_files": files} if files is not None else {}),
         }
 
     # --- enqueue helpers -----------------------------------------------------

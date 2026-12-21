@@ -38,7 +38,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     db, auth, client, engine = build_services(settings)
-    init_storage(db, settings)
+    init_storage(db, settings, reparse=False)
     query = QueryService(db, settings, auth)
     oauth = OAuthService(db, settings)
     admin_password = settings.resolve_admin_password()

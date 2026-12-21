@@ -16,6 +16,8 @@ import {
 } from "../lib/format";
 import { activityMeta } from "../lib/activities";
 import { IconRun } from "../components/Icons";
+import { WorkoutDetails } from "../components/WorkoutDetails";
+import { WorkoutTimeline } from "../components/WorkoutTimeline";
 
 type Range = "30d" | "90d";
 
@@ -159,7 +161,7 @@ export default function WorkoutsPage() {
         </div>
       )}
 
-      <Modal open={selected !== null} onClose={() => setSelected(null)} title={selected ? activityMeta(selected.activity_type).label : "运动详情"}>
+      <Modal width="max-w-xl" open={selected !== null} onClose={() => setSelected(null)} title={selected ? activityMeta(selected.activity_type).label : "运动详情"}>
         {selected ? (
           <div>
             <div className="muted mb-1 text-[13px]">
@@ -179,21 +181,8 @@ export default function WorkoutsPage() {
               <Stat label="最高心率" value={selected.max_heart_rate_bpm ?? "—"} unit="bpm" />
               <Stat label="步数" value={fmtInt(selected.total_steps ?? 0)} unit="步" />
             </div>
-            {selected.details && Object.keys(selected.details).length ? (
-              <details className="card-soft mt-5 p-4">
-                <summary className="faint cursor-pointer text-[11px] uppercase tracking-wide">
-                  全部原始字段（{Object.keys(selected.details).length}）
-                </summary>
-                <div className="mt-3 grid max-h-72 grid-cols-2 gap-2 overflow-y-auto text-[12px]">
-                  {Object.entries(selected.details).map(([key, value]) => (
-                    <div key={key} className="flex justify-between gap-3">
-                      <span className="faint">{key}</span>
-                      <span className="num font-medium">{String(value)}</span>
-                    </div>
-                  ))}
-                </div>
-              </details>
-            ) : null}
+            <WorkoutTimeline key={selected.id} workout={selected} />
+            <WorkoutDetails details={selected.details} />
           </div>
         ) : null}
       </Modal>

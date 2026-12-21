@@ -20,7 +20,7 @@ from typing import Any
 
 from ..config import Settings
 from ..db import TABLES, Database
-from ..xiaomi.mapping import item_time, map_daily, map_records, value_payload
+from ..xiaomi.mapping import item_time, map_activity_minutes, map_daily, map_records, value_payload
 
 SAMPLE_SIZE = 600
 RECENT_PREVIEW = 3
@@ -211,6 +211,12 @@ class Diagnostics:
         items = self._raw_items(user_id, data_type)
         rows = self.parse(data_type, items, user_id)
         stats = self.db.upsert(data_type, rows)
+        if data_type == "daily_activity":
+            steps, calories = self._split(data_type, items)
+            self.db.upsert(
+                "activity_minutes",
+                map_activity_minutes(steps, calories, user_id, self.settings.timezone),
+            )
         return {
             "data_type": data_type,
             "raw": len(items),

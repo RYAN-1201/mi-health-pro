@@ -122,9 +122,14 @@ def cmd_worker(settings: Settings, _: argparse.Namespace) -> int:
 
 def cmd_reparse(settings: Settings, args: argparse.Namespace) -> int:
     from .services.reparse import REPARSABLE, reparse_from_raw
+    from .services.workout_files import reparse_workout_files
 
     db, _, _, _ = _services(settings)
-    for data_type in args.types or list(REPARSABLE):
+    types = args.types or [*REPARSABLE, "workout_files"]
+    if "workout_files" in types:
+        result = reparse_workout_files(db)
+        print(f"{'workout_files':<22}文件 {result['files']:>6}  解析 {result['parsed']:>6}")
+    for data_type in [t for t in types if t != "workout_files"]:
         result = reparse_from_raw(db, settings, data_type)
         print(f"{data_type:<22}原始 {result['raw']:>6}  记录 {result['records']:>6}  变更 {result['changed']:>6}")
     return 0

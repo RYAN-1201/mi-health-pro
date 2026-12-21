@@ -307,6 +307,34 @@ class MiCloudClient:
             payload["tag"] = tag
         return await self._paginate(DATA_PATH, payload, "data_list")
 
+    async def fetch_sport_file(
+        self, sid: str, time_sec: int, tz_in_15min: int, proto_type: int, file_type: int
+    ) -> bytes | None:
+        """Decrypted workout detail file, or None when upstream has no such file."""
+        from . import fds
+
+        suffix = fds.sport_suffix(sid, time_sec, tz_in_15min, proto_type, file_type)
+        result = await self._post(
+            fds.GEN_DOWNLOAD_PATH,
+            fds.gen_download_payload(sid, time_sec, suffix),
+            sign_path=fds.GEN_DOWNLOAD_SIGN_PATH,
+        )
+        entry = result.get(fds.server_key(suffix, time_sec))
+        if not isinstance(entry, dict) or not entry.get("url") or not entry.get("obj_key"):
+            return None
+        await self.bucket.acquire()
+        response = await self._http().get(entry["url"])
+        if response.status_code == 404:
+            return None
+        if response.status_code != 200:
+            raise MiCloudError(f"FDS 下载失败 HTTP {response.status_code}")
+        if not response.text.strip():
+            return None
+        try:
+            return fds.decrypt_body(entry["obj_key"], response.text)
+        except ValueError as exc:
+            raise MiCloudError(f"FDS 解密失败：{exc}") from exc
+
     async def fetch_sport_records(self, start: str, end: str) -> list[dict]:
         start_ts, end_ts = self._range_timestamps(start, end)
         payload = {"start_time": start_ts, "end_time": end_ts, "limit": 50}

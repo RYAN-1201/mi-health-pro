@@ -200,10 +200,12 @@ access token / refresh token / 授权码在数据库里都只保存 SHA-256 哈�
 | GET | `/api/status` | 账号、各类型同步状态、任务队列 |
 | GET | `/api/overview?date=` | 某日健康概览（活动圆环、心率、睡眠、血氧、压力） |
 | GET | `/api/daily?start=&end=` | 每日活动 |
+| GET | `/api/activity/minutes?date=` | 某日逐分钟步数、距离、卡路里 |
 | GET | `/api/heart-rate?start=&end=&sample_type=&limit=` | 心率样本与汇总 |
 | GET | `/api/sleep?start=&end=` | 睡眠会话、阶段、逐段睡眠曲线与上游全部字段 |
 | GET | `/api/spo2` · `/api/stress` | 血氧 / 压力 |
-| GET | `/api/workouts` · `/api/workouts/{id}` | 运动记录 |
+| GET | `/api/workouts` · `/api/workouts/{id}` | 运动记录（含上游全部字段） |
+| GET | `/api/workouts/{id}/detail?every=` | 单次运动逐秒样本与 GPS 轨迹 |
 | GET | `/api/body` | 体重与体成分 |
 | GET | `/api/calendar?month=YYYY-MM` | 日历聚合 |
 | GET | `/api/trends?metric=&start=&end=&granularity=` | 趋势序列 |
@@ -295,7 +297,7 @@ npm run build     # tsc -b + vite build
 - **字段名可能因设备或 App 版本而不同**：解析不了的记录会被跳过，原始 JSON 仍然保留，
   不会写入伪造数据。「数据诊断」页能看到每一类的原始条数、入库条数和解析率。
   运动类型也走映射表，表里没有的活动 ID 会被跳过。
-- 运动秒级明细与 GPS 轨迹尚未实现（协议来自 MIT 项目的 FDS 方案，可后续接入）。
+- 运动逐秒明细按官方记录格式精确解析，格式未知的运动类型（如部分电竞、游泳、高尔夫）只保存解密后的原始文件，不做推测；轨迹坐标按设备记录原样保存，不做坐标系转换。
 - 上游只提供"上报过的数据"：设备未佩戴、未开启监测的时间段本来就没有记录。
 - 时区按 `MIHP_TZ` 解析，切换时区不会重算历史记录的归属日。
 

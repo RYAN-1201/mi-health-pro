@@ -25,10 +25,13 @@ from typing import Any
 
 from .timeutil import iso_utc, utcnow
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
 
 # Schema upgrades whose mapping changed: re-derive these tables from raw_records.
-REPARSE_ON_UPGRADE = {3: ("sleep", "workouts")}
+REPARSE_ON_UPGRADE = {
+    3: ("sleep", "workouts"),
+    4: ("raw_device_keys", "daily_activity", "heart_rate", "abnormal_heart_beat"),
+}
 REPARSE_PENDING_KEY = "reparse_pending"
 
 _COMMON = (
@@ -115,6 +118,7 @@ TABLES: dict[str, TableSpec] = {
             ("local_date", "TEXT NOT NULL"),
             ("bpm", "INTEGER NOT NULL"),
             ("sample_type", "TEXT NOT NULL DEFAULT 'passive'"),
+            ("raw_type", "INTEGER"),
         ),
         date_column="local_date",
         time_column="ts",
@@ -208,11 +212,36 @@ TABLES: dict[str, TableSpec] = {
             ("end_at", "TEXT NOT NULL"),
             ("local_date", "TEXT NOT NULL"),
             ("duration_seconds", "INTEGER NOT NULL DEFAULT 0"),
+            ("threshold", "INTEGER"),
         ),
         date_column="local_date",
         time_column="start_at",
     ),
 }
+
+
+# Tables derived from another type's raw bucket. They have no raw_records of
+# their own, so they stay out of TABLES (which drives per-type sync/diagnostics).
+DERIVED_TABLES: dict[str, TableSpec] = {
+    "activity_minutes": TableSpec(
+        name="activity_minutes",
+        columns=(
+            ("ts", "TEXT NOT NULL"),
+            ("local_date", "TEXT NOT NULL"),
+            ("device", "TEXT"),
+            ("steps", "INTEGER"),
+            ("distance_m", "REAL"),
+            # The dedicated "calories" series, and the calories field carried
+            # by the "steps" series. Both kept: they are different upstream values.
+            ("calories_kcal", "REAL"),
+            ("step_calories_kcal", "REAL"),
+        ),
+        date_column="local_date",
+        time_column="ts",
+    ),
+}
+
+ALL_TABLES: dict[str, TableSpec] = {**TABLES, **DERIVED_TABLES}
 
 
 _SCHEMA = [
@@ -317,6 +346,44 @@ _SCHEMA = [
     )""",
     """CREATE INDEX IF NOT EXISTS idx_oauth_tokens_kind
        ON oauth_tokens(kind, expires_at)""",
+    # Workout detail files (FDS). The decrypted bytes are the source of truth;
+    # samples / track are derived from them and can be rebuilt offline.
+    """CREATE TABLE IF NOT EXISTS workout_files (
+        user_id TEXT NOT NULL,
+        workout_id TEXT NOT NULL,
+        file_type INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        data BLOB,
+        proto INTEGER,
+        version INTEGER,
+        parsed INTEGER NOT NULL DEFAULT 0,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        error TEXT,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, workout_id, file_type)
+    )""",
+    """CREATE TABLE IF NOT EXISTS workout_samples (
+        user_id TEXT NOT NULL,
+        workout_id TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        heart_rate INTEGER,
+        calorie_tick INTEGER,
+        fields TEXT NOT NULL,
+        PRIMARY KEY (user_id, workout_id, ts)
+    )""",
+    """CREATE TABLE IF NOT EXISTS workout_track (
+        user_id TEXT NOT NULL,
+        workout_id TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        lat REAL NOT NULL,
+        lon REAL NOT NULL,
+        altitude_m REAL,
+        speed_mps REAL,
+        accuracy_m REAL,
+        hdop REAL,
+        gps_source INTEGER,
+        PRIMARY KEY (user_id, workout_id, ts)
+    )""",
 ]
 
 
@@ -380,11 +447,11 @@ class Database:
         with self.transaction() as conn:
             for statement in _SCHEMA:
                 conn.execute(statement)
-            for spec in TABLES.values():
+            for spec in ALL_TABLES.values():
                 conn.execute(spec.ddl())
                 for index in spec.index_ddls():
                     conn.execute(index)
-            for spec in TABLES.values():
+            for spec in ALL_TABLES.values():
                 existing = {
                     col["name"] for col in conn.execute(f"PRAGMA table_info({spec.name})")
                 }
@@ -454,7 +521,7 @@ class Database:
 
     def upsert(self, data_type: str, records: Iterable[dict[str, Any]]) -> dict[str, int]:
         """Idempotent write. Returns counts of rows seen vs. rows actually changed."""
-        spec = TABLES[data_type]
+        spec = ALL_TABLES[data_type]
         rows = list(records)
         if not rows:
             return {"records": 0, "changed": 0, "unchanged": 0}
@@ -512,7 +579,15 @@ class Database:
                 or item.get("key")
                 or json.dumps(item, sort_keys=True)[:64]
             )
-            source_key = f"{source}|{base}" if source else base
+            device = item.get("sid")
+            if source and device:
+                # Several devices (band, phone app, ...) report the same minute;
+                # without the device in the key one silently overwrites another.
+                source_key = f"{source}|{device}|{base}"
+            elif source:
+                source_key = f"{source}|{base}"
+            else:
+                source_key = base
             rows.append(
                 (
                     user_id,
@@ -536,7 +611,7 @@ class Database:
         return len(rows)
 
     def delete_ids(self, table: str, user_id: str, ids: Iterable[str]) -> int:
-        if table not in {spec.name for spec in TABLES.values()}:
+        if table not in {spec.name for spec in ALL_TABLES.values()}:
             raise ValueError(table)
         wanted = [(user_id, value) for value in ids]
         if not wanted:
@@ -545,6 +620,112 @@ class Database:
             before = conn.total_changes
             conn.executemany(f"DELETE FROM {table} WHERE user_id = ? AND id = ?", wanted)
             return conn.total_changes - before
+
+    def rekey_raw_with_device(self, batch: int = 5000) -> int:
+        """Rewrite pre-v4 ``series|time`` keys to ``series|device|time``.
+
+        Old rows already lost any second device for the same minute; that part
+        can only come back from a re-fetch. This keeps what is there and stops
+        new syncs from writing a duplicate under the new key format.
+        """
+        moved = 0
+        last_rowid = 0
+        while True:
+            rows = self.query(
+                "SELECT rowid, source_key, payload FROM raw_records "
+                "WHERE rowid > ? AND source_key LIKE '%|%' AND source_key NOT LIKE '%|%|%' "
+                "ORDER BY rowid LIMIT ?",
+                (last_rowid, batch),
+            )
+            if not rows:
+                break
+            last_rowid = rows[-1]["rowid"]
+            updates = []
+            for row in rows:
+                try:
+                    device = json.loads(row["payload"]).get("sid")
+                except (TypeError, ValueError, AttributeError):
+                    device = None
+                if not device:
+                    continue
+                source, base = row["source_key"].split("|", 1)
+                updates.append((f"{source}|{device}|{base}", row["rowid"]))
+            if updates:
+                with self.transaction() as conn:
+                    conn.executemany(
+                        "UPDATE OR IGNORE raw_records SET source_key = ? WHERE rowid = ?", updates
+                    )
+                moved += len(updates)
+        return moved
+
+    # --- workout detail files ---------------------------------------------
+
+    def workout_file_states(self, user_id: str, workout_id: str) -> dict[int, dict[str, Any]]:
+        rows = self.query(
+            "SELECT file_type, status, proto, version, parsed, attempts, error, fetched_at, "
+            "LENGTH(data) AS size FROM workout_files WHERE user_id = ? AND workout_id = ?",
+            (user_id, workout_id),
+        )
+        return {int(row["file_type"]): row for row in rows}
+
+    def save_workout_file(
+        self,
+        user_id: str,
+        workout_id: str,
+        file_type: int,
+        status: str,
+        data: bytes | None = None,
+        error: str | None = None,
+    ) -> None:
+        proto = data[6] if data and len(data) > 6 else None
+        version = data[5] if data and len(data) > 5 else None
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT INTO workout_files (user_id, workout_id, file_type, status, data, proto, "
+                "version, parsed, attempts, error, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?) "
+                "ON CONFLICT(user_id, workout_id, file_type) DO UPDATE SET "
+                "status = excluded.status, "
+                "data = COALESCE(excluded.data, workout_files.data), "
+                "proto = COALESCE(excluded.proto, workout_files.proto), "
+                "version = COALESCE(excluded.version, workout_files.version), "
+                "attempts = workout_files.attempts + 1, "
+                "error = excluded.error, fetched_at = excluded.fetched_at",
+                (user_id, workout_id, file_type, status, data, proto, version, error, _now()),
+            )
+
+    def replace_workout_samples(
+        self, user_id: str, workout_id: str, rows: list[tuple[str, int | None, int | None, str]]
+    ) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                "DELETE FROM workout_samples WHERE user_id = ? AND workout_id = ?",
+                (user_id, workout_id),
+            )
+            conn.executemany(
+                "INSERT INTO workout_samples (user_id, workout_id, ts, heart_rate, calorie_tick, fields) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                [(user_id, workout_id, *row) for row in rows],
+            )
+            conn.execute(
+                "UPDATE workout_files SET parsed = 1 WHERE user_id = ? AND workout_id = ? AND file_type = 0",
+                (user_id, workout_id),
+            )
+
+    def replace_workout_track(self, user_id: str, workout_id: str, rows: list[tuple]) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                "DELETE FROM workout_track WHERE user_id = ? AND workout_id = ?",
+                (user_id, workout_id),
+            )
+            conn.executemany(
+                "INSERT INTO workout_track (user_id, workout_id, ts, lat, lon, altitude_m, speed_mps, "
+                "accuracy_m, hdop, gps_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [(user_id, workout_id, *row) for row in rows],
+            )
+            conn.execute(
+                "UPDATE workout_files SET parsed = 1 WHERE user_id = ? AND workout_id = ? AND file_type = 2",
+                (user_id, workout_id),
+            )
 
     # --- sync state ------------------------------------------------------
 

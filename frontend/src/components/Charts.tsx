@@ -400,34 +400,61 @@ export function SleepStages({
 }
 
 const HYPNO_LANES = ["awake", "rem", "light", "deep"] as const;
+const HYPNO_LABEL_W = 60;
+const HYPNO_GAP = 12;
 
 export function Hypnogram({
   segments,
-  laneHeight = 22,
+  laneHeight = 24,
 }: {
   segments: { start_at: string; end_at: string; stage: string }[];
   laneHeight?: number;
 }) {
+  const [hover, setHover] = useState<number | null>(null);
   const parsed = segments
     .map((seg) => ({ ...seg, start: Date.parse(seg.start_at), end: Date.parse(seg.end_at) }))
-    .filter((seg) => Number.isFinite(seg.start) && Number.isFinite(seg.end) && seg.end > seg.start);
+    .filter((seg) => Number.isFinite(seg.start) && Number.isFinite(seg.end) && seg.end > seg.start)
+    .sort((a, b) => a.start - b.start);
   if (!parsed.length) return null;
-  const first = Math.min(...parsed.map((seg) => seg.start));
+  const first = parsed[0].start;
   const last = Math.max(...parsed.map((seg) => seg.end));
   const span = last - first;
   const lanes: string[] = parsed.some((seg) => seg.stage === "unknown") ? [...HYPNO_LANES, "unknown"] : [...HYPNO_LANES];
+  const laneOf = (stage: string) => Math.max(0, lanes.indexOf(stage));
+  const centerOf = (stage: string) => laneOf(stage) * laneHeight + laneHeight / 2;
+  const xOf = (t: number) => ((t - first) / span) * 100;
+  const height = laneHeight * lanes.length;
+  const barH = laneHeight - 8;
+
+  // Step connectors: a thin vertical line wherever the stage changes, so the night reads as one curve.
+  const connectors = parsed.slice(1).flatMap((seg, i) => {
+    const prev = parsed[i];
+    if (prev.stage === seg.stage) return [];
+    return [{ x: xOf(seg.start), y1: centerOf(prev.stage), y2: centerOf(seg.stage) }];
+  });
+
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => new Date(first + span * ratio).toISOString());
+  const hovered = hover !== null ? parsed[hover] : null;
+
   return (
     <div>
-      <div className="flex gap-3">
-        <div className="flex shrink-0 flex-col">
+      <div className="flex" style={{ gap: HYPNO_GAP }}>
+        <div className="flex shrink-0 flex-col" style={{ width: HYPNO_LABEL_W }}>
           {lanes.map((lane) => (
-            <div key={lane} className="faint flex items-center text-[11px]" style={{ height: laneHeight }}>
+            <div
+              key={lane}
+              className="faint flex items-center gap-1.5 whitespace-nowrap text-[11px]"
+              style={{ height: laneHeight }}
+            >
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ background: SLEEP_STAGE_COLORS[lane] ?? "#8E8E93" }}
+              />
               {SLEEP_STAGE_LABELS[lane] ?? lane}
             </div>
           ))}
         </div>
-        <div className="relative flex-1" style={{ height: laneHeight * lanes.length }}>
+        <div className="relative flex-1" style={{ height }} onPointerLeave={() => setHover(null)}>
           {lanes.map((lane, index) => (
             <div
               key={lane}
@@ -435,29 +462,196 @@ export function Hypnogram({
               style={{ top: index * laneHeight + laneHeight / 2 }}
             />
           ))}
-          {parsed.map((seg) => {
-            const lane = Math.max(0, lanes.indexOf(seg.stage));
-            const minutes = Math.round((seg.end - seg.start) / 60000);
+          <svg
+            viewBox={`0 0 100 ${height}`}
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute inset-0 h-full w-full"
+            aria-hidden="true"
+          >
+            {connectors.map((line, index) => (
+              <line
+                key={index}
+                x1={line.x}
+                x2={line.x}
+                y1={line.y1}
+                y2={line.y2}
+                stroke="var(--text-3)"
+                strokeWidth={1}
+                strokeOpacity={0.6}
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+          </svg>
+          {parsed.map((seg, index) => {
+            const active = hover === index;
+            const color = SLEEP_STAGE_COLORS[seg.stage] ?? "#8E8E93";
             return (
               <div
                 key={seg.start_at}
-                title={`${SLEEP_STAGE_LABELS[seg.stage] ?? seg.stage} ${fmtTime(seg.start_at)}–${fmtTime(seg.end_at)} · ${minutes} 分钟`}
-                className="absolute rounded-[3px]"
+                aria-label={`${SLEEP_STAGE_LABELS[seg.stage] ?? seg.stage} ${fmtTime(seg.start_at)}–${fmtTime(seg.end_at)}`}
+                className="absolute rounded-[3px] transition-opacity"
+                onPointerEnter={() => setHover(index)}
                 style={{
-                  left: `${((seg.start - first) / span) * 100}%`,
+                  left: `${xOf(seg.start)}%`,
                   width: `max(2px, ${((seg.end - seg.start) / span) * 100}%)`,
-                  top: lane * laneHeight + 3,
-                  height: laneHeight - 6,
-                  background: SLEEP_STAGE_COLORS[seg.stage] ?? "#8E8E93",
+                  top: laneOf(seg.stage) * laneHeight + (laneHeight - barH) / 2,
+                  height: barH,
+                  background: color,
+                  opacity: hover === null || active ? 1 : 0.5,
                 }}
               />
             );
           })}
+          {hovered ? (
+            <div
+              className="pointer-events-none absolute z-10 -translate-x-1/2 whitespace-nowrap rounded-lg border px-2 py-1 text-[11px] shadow-lg"
+              style={{
+                left: `${Math.min(85, Math.max(15, xOf((hovered.start + hovered.end) / 2)))}%`,
+                bottom: "calc(100% + 6px)",
+                background: "var(--card)",
+                borderColor: "var(--hairline)",
+              }}
+            >
+              <span className="font-semibold">{SLEEP_STAGE_LABELS[hovered.stage] ?? hovered.stage}</span>
+              <span className="faint num ml-1.5">
+                {fmtTime(hovered.start_at)}–{fmtTime(hovered.end_at)} ·{" "}
+                {Math.round((hovered.end - hovered.start) / 60000)} 分钟
+              </span>
+            </div>
+          ) : null}
         </div>
       </div>
-      <div className="faint num mt-2 flex justify-between text-[10px]" style={{ marginLeft: 44 }}>
+      <div
+        className="faint num mt-2 flex justify-between text-[10px]"
+        style={{ marginLeft: HYPNO_LABEL_W + HYPNO_GAP }}
+      >
         {ticks.map((tick) => (
           <span key={tick}>{fmtTime(tick)}</span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export type MinuteRow = {
+  ts: string;
+  steps: number | null;
+  distance_m: number | null;
+  calories_kcal: number | null;
+};
+
+type MinuteBin = { steps: number | null; distance: number | null; kcal: number | null; rows: number };
+
+function clockLabel(minute: number): string {
+  return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+}
+
+/** Steps across one local day. Minute rows are binned for legibility; bins without any row are gaps, not zero. */
+export function DaySteps({
+  date,
+  minutes,
+  binMinutes = 15,
+  color = "#FF3B30",
+  height = 132,
+}: {
+  date: string;
+  minutes: MinuteRow[];
+  binMinutes?: number;
+  color?: string;
+  height?: number;
+}) {
+  const [hover, setHover] = useState<number | null>(null);
+  const bins = useMemo(() => {
+    const count = Math.ceil(1440 / binMinutes);
+    const out: MinuteBin[] = Array.from({ length: count }, () => ({ steps: null, distance: null, kcal: null, rows: 0 }));
+    const dayStart = new Date(`${date}T00:00:00`).getTime();
+    const add = (prev: number | null, value: number | null | undefined) =>
+      value === null || value === undefined || Number.isNaN(value) ? prev : (prev ?? 0) + value;
+    for (const row of minutes) {
+      const t = Date.parse(row.ts);
+      if (!Number.isFinite(t)) continue;
+      const index = Math.floor((t - dayStart) / (binMinutes * 60000));
+      if (index < 0 || index >= count) continue;
+      const bin = out[index];
+      bin.rows += 1;
+      bin.steps = add(bin.steps, row.steps);
+      bin.distance = add(bin.distance, row.distance_m);
+      bin.kcal = add(bin.kcal, row.calories_kcal);
+    }
+    return out;
+  }, [date, minutes, binMinutes]);
+
+  const max = Math.max(1, ...bins.map((bin) => bin.steps ?? 0));
+  const hovered = hover !== null ? bins[hover] : null;
+  const hoverX = hover !== null ? ((hover + 0.5) / bins.length) * 100 : 0;
+
+  return (
+    <div>
+      <div className="relative" style={{ height }} onPointerLeave={() => setHover(null)}>
+        {[0, 0.5, 1].map((ratio) => (
+          <div
+            key={ratio}
+            className="pointer-events-none absolute inset-x-0 border-t hairline"
+            style={{ bottom: `${ratio * 100}%` }}
+          />
+        ))}
+        <div className="relative flex h-full items-end gap-px">
+          {bins.map((bin, index) => {
+            const active = hover === index;
+            const ratio = bin.steps ? Math.max(0.025, bin.steps / max) : 0;
+            return (
+              <div key={index} className="flex h-full flex-1 items-end" onPointerEnter={() => setHover(index)}>
+                {bin.rows > 0 ? (
+                  <div
+                    className="w-full rounded-t-[2px]"
+                    style={{
+                      height: bin.steps ? `${ratio * 100}%` : 2,
+                      background: bin.steps ? color : "var(--ring-track)",
+                      opacity: hover === null || active ? 0.9 : 0.4,
+                    }}
+                  />
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+        {hovered && hover !== null ? (
+          <div
+            className="pointer-events-none absolute bottom-full z-10 mb-2 -translate-x-1/2 whitespace-nowrap rounded-lg border px-2 py-1 text-[11px] shadow-lg"
+            style={{
+              left: `${Math.min(90, Math.max(10, hoverX))}%`,
+              background: "var(--card)",
+              borderColor: "var(--hairline)",
+            }}
+          >
+            <div className="faint num">
+              {clockLabel(hover * binMinutes)}–{clockLabel(Math.min(1440, (hover + 1) * binMinutes))}
+            </div>
+            {hovered.rows === 0 ? (
+              <div className="font-semibold">无数据</div>
+            ) : (
+              <>
+                <div className="font-semibold">
+                  {hovered.steps === null ? "步数 —" : `${fmtNum(hovered.steps, 0)} 步`}
+                </div>
+                {hovered.distance !== null || hovered.kcal !== null ? (
+                  <div className="faint num">
+                    {[
+                      hovered.distance !== null ? `${fmtNum(hovered.distance, 0)} 米` : null,
+                      hovered.kcal !== null ? `${fmtNum(hovered.kcal, 1)} 千卡` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : null}
+      </div>
+      <div className="faint num mt-2 flex justify-between text-[10px]">
+        {[0, 6, 12, 18, 24].map((hour) => (
+          <span key={hour}>{String(hour).padStart(2, "0")}:00</span>
         ))}
       </div>
     </div>

@@ -190,7 +190,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`relative w-full ${width} rise rounded-t-[28px] border p-6 sm:rounded-card`}
+        className={`relative max-h-[92dvh] w-full overflow-y-auto overscroll-contain ${width} rise rounded-t-[28px] border p-6 sm:rounded-card`}
         style={{ background: "var(--card)", borderColor: "var(--hairline)" }}
       >
         <div className="mb-4 flex items-start justify-between gap-4">
