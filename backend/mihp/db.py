@@ -25,7 +25,11 @@ from typing import Any
 
 from .timeutil import iso_utc, utcnow
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+
+# Schema upgrades whose mapping changed: re-derive these tables from raw_records.
+REPARSE_ON_UPGRADE = {3: ("sleep", "workouts")}
+REPARSE_PENDING_KEY = "reparse_pending"
 
 _COMMON = (
     ("user_id", "TEXT NOT NULL"),
@@ -129,6 +133,8 @@ TABLES: dict[str, TableSpec] = {
             ("sleep_score", "INTEGER"),
             ("is_nap", "INTEGER NOT NULL DEFAULT 0"),
             ("stages", "TEXT"),
+            ("segments", "TEXT"),
+            ("details", "TEXT"),
         ),
         date_column="local_date",
         time_column="start_at",
@@ -378,11 +384,57 @@ class Database:
                 conn.execute(spec.ddl())
                 for index in spec.index_ddls():
                     conn.execute(index)
+            for spec in TABLES.values():
+                existing = {
+                    col["name"] for col in conn.execute(f"PRAGMA table_info({spec.name})")
+                }
+                for name, sql_type in spec.columns:
+                    if name not in existing:
+                        conn.execute(f"ALTER TABLE {spec.name} ADD COLUMN {name} {sql_type}")
             row = conn.execute("SELECT version FROM schema_meta").fetchone()
             if row is None:
                 conn.execute("INSERT INTO schema_meta(version) VALUES (?)", (SCHEMA_VERSION,))
             elif int(row["version"]) < SCHEMA_VERSION:
+                previous = int(row["version"])
+                pending: set[str] = set()
+                for version, types in REPARSE_ON_UPGRADE.items():
+                    if previous < version <= SCHEMA_VERSION:
+                        pending.update(types)
+                if pending:
+                    current = conn.execute(
+                        "SELECT value FROM app_settings WHERE key = ?", (REPARSE_PENDING_KEY,)
+                    ).fetchone()
+                    if current:
+                        pending.update(json.loads(current["value"]))
+                    conn.execute(
+                        "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+                        "updated_at = excluded.updated_at",
+                        (REPARSE_PENDING_KEY, json.dumps(sorted(pending)), _now()),
+                    )
                 conn.execute("UPDATE schema_meta SET version = ?", (SCHEMA_VERSION,))
+
+    def pending_reparse(self) -> list[str]:
+        value = self.get_setting(REPARSE_PENDING_KEY)
+        return list(json.loads(value)) if value else []
+
+    def clear_pending_reparse(self, done: Iterable[str]) -> None:
+        """Drop finished types; anything queued meanwhile stays queued."""
+        done_set = set(done)
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT value FROM app_settings WHERE key = ?", (REPARSE_PENDING_KEY,)
+            ).fetchone()
+            if not row:
+                return
+            left = sorted(set(json.loads(row["value"])) - done_set)
+            if left:
+                conn.execute(
+                    "UPDATE app_settings SET value = ?, updated_at = ? WHERE key = ?",
+                    (json.dumps(left), _now(), REPARSE_PENDING_KEY),
+                )
+            else:
+                conn.execute("DELETE FROM app_settings WHERE key = ?", (REPARSE_PENDING_KEY,))
 
     # --- generic helpers -------------------------------------------------
 
@@ -482,6 +534,17 @@ class Database:
                 rows,
             )
         return len(rows)
+
+    def delete_ids(self, table: str, user_id: str, ids: Iterable[str]) -> int:
+        if table not in {spec.name for spec in TABLES.values()}:
+            raise ValueError(table)
+        wanted = [(user_id, value) for value in ids]
+        if not wanted:
+            return 0
+        with self.transaction() as conn:
+            before = conn.total_changes
+            conn.executemany(f"DELETE FROM {table} WHERE user_id = ? AND id = ?", wanted)
+            return conn.total_changes - before
 
     # --- sync state ------------------------------------------------------
 

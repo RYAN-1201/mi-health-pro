@@ -17,7 +17,16 @@ from typing import Any
 
 from ..timeutil import iso_utc, local_date, parse_dt
 
-SLEEP_STATES = {1: "deep", 2: "light", 3: "light", 4: "awake", 5: "rem"}
+# Verified on a real account: per-state segment minutes match the
+# sleep_{deep,light,rem,awake}_duration summary on every staged night.
+SLEEP_STATES = {2: "deep", 3: "light", 4: "rem", 5: "awake"}
+SLEEP_STAGE_ORDER = ("deep", "light", "rem", "awake", "unknown")
+SLEEP_STAGE_SUMMARY_KEYS = {
+    "deep": "sleep_deep_duration",
+    "light": "sleep_light_duration",
+    "rem": "sleep_rem_duration",
+    "awake": "sleep_awake_duration",
+}
 
 
 # --- primitives ------------------------------------------------------------
@@ -209,29 +218,76 @@ def map_resting_heart_rate(items: Iterable[dict], user_id: str, tz: str) -> list
 # --- sleep -----------------------------------------------------------------
 
 
-def _sleep_stages(items: list) -> list[dict]:
-    totals: dict[str, int] = defaultdict(int)
+def _sleep_segments(items: list, offset: int) -> list[dict]:
+    """Every stage segment as upstream reported it, in time order.
+
+    Unknown state codes are kept as ``unknown`` rather than folded into a
+    guessed stage.
+    """
+    out = []
     for segment in items:
         if not isinstance(segment, dict):
             continue
-        try:
-            start = int(segment.get("start_time") or 0)
-            end = int(segment.get("end_time") or 0)
-        except (TypeError, ValueError):
+        start = _dt(segment.get("start_time"), offset)
+        end = _dt(segment.get("end_time"), offset)
+        if start is None or end is None or end <= start:
             continue
-        minutes = max(0, (end - start) // 60)
-        if minutes <= 0:
-            continue
-        try:
-            state = int(segment.get("state"))
-        except (TypeError, ValueError):
-            state = 2
-        totals[SLEEP_STATES.get(state, "light")] += minutes
-    order = ("deep", "light", "rem", "awake")
-    return [{"stage": name, "minutes": totals[name]} for name in order if totals.get(name)]
+        state = _int(segment.get("state"))
+        out.append(
+            {
+                "start_at": iso_utc(start),
+                "end_at": iso_utc(end),
+                "stage": SLEEP_STATES.get(state, "unknown") if state is not None else "unknown",
+                "minutes": int((end - start).total_seconds() // 60),
+            }
+        )
+    out.sort(key=lambda seg: seg["start_at"])
+    return out
+
+
+def _sleep_stage_totals(segments: list[dict], payload: dict) -> list[dict]:
+    totals: dict[str, int] = defaultdict(int)
+    if segments:
+        for seg in segments:
+            totals[seg["stage"]] += seg["minutes"]
+    else:
+        # Some records carry only the per-stage summary.
+        for name, key in SLEEP_STAGE_SUMMARY_KEYS.items():
+            minutes = _int(payload.get(key))
+            if minutes:
+                totals[name] = minutes
+    return [
+        {"stage": name, "minutes": totals[name]}
+        for name in SLEEP_STAGE_ORDER
+        if totals.get(name)
+    ]
+
+
+def sleep_session_id(record_id: str, start: datetime) -> str:
+    return f"mi:sleep:{record_id}:b{int(start.timestamp())}"
+
+
+def legacy_sleep_ids(items: Iterable[dict], user_id: str) -> set[str]:
+    """Row ids the pre-v3 mapping produced (one per upstream snapshot)."""
+    out = set()
+    for item in items:
+        anchor = item.get("time")
+        if anchor is not None:
+            out.add(f"mi:sleep:{item.get('sid') or user_id}:{anchor}")
+    return out
 
 
 def map_sleep(items: Iterable[dict], user_id: str, tz: str) -> list[dict]:
+    """One row per sleep session.
+
+    Upstream ``duration`` is minutes *asleep* (awake time already excluded);
+    verified against the stage segments of every staged night on a real
+    account. Time in bed is the bedtime → wake-up span.
+
+    Upstream also returns in-progress snapshots of the same night (same sid
+    and bedtime, earlier wake-up, a prefix of the final segments). A session
+    is therefore keyed by its bedtime and the most complete snapshot wins.
+    """
     rows: dict[str, dict] = {}
     for item in items:
         payload = _payload(item)
@@ -251,27 +307,49 @@ def map_sleep(items: Iterable[dict], user_id: str, tz: str) -> list[dict]:
         end = _dt(end_raw, offset)
         if start is None or end is None or end <= start:
             continue
-        duration = _int(payload.get("duration"))
-        if duration is None or duration <= 0:
-            duration = int((end - start).total_seconds() // 60)
-        awake = _int(payload.get("awake_duration")) or _int(payload.get("sleep_awake_duration")) or 0
-        awake = min(awake, duration)
-        asleep = max(0, duration - awake)
+        in_bed = int((end - start).total_seconds() // 60)
+        segments = _sleep_segments(payload.get("items") or [], offset)
+        stages = _sleep_stage_totals(segments, payload)
+        by_stage = {stage["stage"]: stage["minutes"] for stage in stages}
+        if segments:
+            asleep = sum(by_stage.get(name, 0) for name in ("deep", "light", "rem"))
+            awake = by_stage.get("awake", 0)
+        else:
+            asleep = _int(payload.get("duration")) or 0
+            awake = (
+                _int(payload.get("sleep_awake_duration"))
+                or _int(payload.get("awake_duration"))
+                or 0
+            )
+            if asleep <= 0:
+                asleep = max(0, in_bed - awake)
+        in_bed = max(in_bed, asleep + awake)
+        details = {key: value for key, value in payload.items() if key != "items"}
         record_id = str(item.get("sid") or user_id)
-        anchor = str(item.get("time") or int(end.timestamp()))
+        anchor = f"{record_id}:b{int(start.timestamp())}"
+        previous = rows.get(anchor)
+        if previous is not None and previous["end_at"] >= iso_utc(end):
+            continue
         rows[anchor] = {
             "user_id": user_id,
-            "id": f"mi:sleep:{record_id}:{anchor}",
+            "id": sleep_session_id(record_id, start),
             "sleep_id": record_id,
             "start_at": iso_utc(start),
             "end_at": iso_utc(end),
             "local_date": local_date(end, tz),
-            "duration_minutes": int(duration),
+            "duration_minutes": in_bed,
             "time_asleep_minutes": int(asleep),
             "time_awake_minutes": int(awake),
             "sleep_score": _int(payload.get("score")) or _int(payload.get("sleep_score")),
             "is_nap": 1 if payload.get("is_nap") in (True, 1, "1", "true") else 0,
-            "stages": json.dumps(_sleep_stages(payload.get("items") or []), ensure_ascii=False),
+            "stages": json.dumps(stages, ensure_ascii=False),
+            "segments": json.dumps(
+                [[seg["start_at"], seg["end_at"], seg["stage"]] for seg in segments],
+                ensure_ascii=False,
+            )
+            if segments
+            else None,
+            "details": json.dumps(details, ensure_ascii=False, sort_keys=True) if details else None,
         }
     return list(rows.values())
 
@@ -302,31 +380,7 @@ def map_workouts(items: Iterable[dict], user_id: str, tz: str) -> list[dict]:
             0, int((end - start).total_seconds() // 60)
         )
         workout_id = f"{item.get('sid') or user_id}_{item.get('key') or 'workout'}_{int(start.timestamp())}"
-        details = {
-            key: payload.get(key)
-            for key in (
-                "min_hrm",
-                "valid_duration",
-                "avg_cadence",
-                "max_cadence",
-                "avg_stride",
-                "avg_speed",
-                "min_pace",
-                "avg_height",
-                "max_height",
-                "min_height",
-                "rise_height",
-                "fall_height",
-                "total_climbing",
-                "vo2max",
-                "train_effect",
-                "anaerobic_train_effect",
-                "training_load",
-                "recovery_time",
-                "avg_spo2",
-            )
-            if payload.get(key) is not None
-        }
+        details = {key: value for key, value in payload.items() if value is not None}
         rows[workout_id] = {
             "user_id": user_id,
             "id": f"mi:work:{workout_id}",

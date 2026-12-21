@@ -18,3 +18,11 @@ def build_services(settings: Settings):
     client = MiCloudClient(settings, auth)
     engine = SyncEngine(settings, db, auth, client)
     return db, auth, client, engine
+
+
+def init_storage(db: Database, settings: Settings) -> None:
+    """Create / migrate the schema, then apply any queued raw re-derivation."""
+    from .services.reparse import apply_pending_reparse
+
+    db.init()
+    apply_pending_reparse(db, settings)

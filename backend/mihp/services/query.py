@@ -397,6 +397,12 @@ class QueryService:
         for row in rows:
             row.pop("user_id", None)
             row["stages"] = parse_json_column(row.get("stages")) or []
+            row["segments"] = [
+                {"start_at": seg[0], "end_at": seg[1], "stage": seg[2]}
+                for seg in parse_json_column(row.get("segments")) or []
+                if isinstance(seg, list) and len(seg) == 3
+            ]
+            row["details"] = parse_json_column(row.get("details"))
             row["is_nap"] = bool(row["is_nap"])
         return rows
 

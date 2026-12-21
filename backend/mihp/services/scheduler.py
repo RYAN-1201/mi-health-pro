@@ -151,10 +151,10 @@ class Worker:
 
 
 async def main_async(settings: Settings) -> None:  # pragma: no cover - wiring
-    from ..bootstrap import build_services
+    from ..bootstrap import build_services, init_storage
 
     db, auth, client, engine = build_services(settings)
-    db.init()
+    init_storage(db, settings)
     worker = Worker(settings, db, auth, client, engine)
 
     loop = asyncio.get_running_loop()

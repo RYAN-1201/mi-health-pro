@@ -1,5 +1,5 @@
 import React, { useId, useMemo, useRef, useState } from "react";
-import { SLEEP_STAGE_COLORS, SLEEP_STAGE_LABELS, fmtNum } from "../lib/format";
+import { SLEEP_STAGE_COLORS, SLEEP_STAGE_LABELS, fmtNum, fmtTime } from "../lib/format";
 
 export type Point = { label: string; value: number | null };
 
@@ -395,6 +395,71 @@ export function SleepStages({
           ))}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+const HYPNO_LANES = ["awake", "rem", "light", "deep"] as const;
+
+export function Hypnogram({
+  segments,
+  laneHeight = 22,
+}: {
+  segments: { start_at: string; end_at: string; stage: string }[];
+  laneHeight?: number;
+}) {
+  const parsed = segments
+    .map((seg) => ({ ...seg, start: Date.parse(seg.start_at), end: Date.parse(seg.end_at) }))
+    .filter((seg) => Number.isFinite(seg.start) && Number.isFinite(seg.end) && seg.end > seg.start);
+  if (!parsed.length) return null;
+  const first = Math.min(...parsed.map((seg) => seg.start));
+  const last = Math.max(...parsed.map((seg) => seg.end));
+  const span = last - first;
+  const lanes: string[] = parsed.some((seg) => seg.stage === "unknown") ? [...HYPNO_LANES, "unknown"] : [...HYPNO_LANES];
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => new Date(first + span * ratio).toISOString());
+  return (
+    <div>
+      <div className="flex gap-3">
+        <div className="flex shrink-0 flex-col">
+          {lanes.map((lane) => (
+            <div key={lane} className="faint flex items-center text-[11px]" style={{ height: laneHeight }}>
+              {SLEEP_STAGE_LABELS[lane] ?? lane}
+            </div>
+          ))}
+        </div>
+        <div className="relative flex-1" style={{ height: laneHeight * lanes.length }}>
+          {lanes.map((lane, index) => (
+            <div
+              key={lane}
+              className="absolute inset-x-0 border-t hairline"
+              style={{ top: index * laneHeight + laneHeight / 2 }}
+            />
+          ))}
+          {parsed.map((seg) => {
+            const lane = Math.max(0, lanes.indexOf(seg.stage));
+            const minutes = Math.round((seg.end - seg.start) / 60000);
+            return (
+              <div
+                key={seg.start_at}
+                title={`${SLEEP_STAGE_LABELS[seg.stage] ?? seg.stage} ${fmtTime(seg.start_at)}–${fmtTime(seg.end_at)} · ${minutes} 分钟`}
+                className="absolute rounded-[3px]"
+                style={{
+                  left: `${((seg.start - first) / span) * 100}%`,
+                  width: `max(2px, ${((seg.end - seg.start) / span) * 100}%)`,
+                  top: lane * laneHeight + 3,
+                  height: laneHeight - 6,
+                  background: SLEEP_STAGE_COLORS[seg.stage] ?? "#8E8E93",
+                }}
+              />
+            );
+          })}
+        </div>
+      </div>
+      <div className="faint num mt-2 flex justify-between text-[10px]" style={{ marginLeft: 44 }}>
+        {ticks.map((tick) => (
+          <span key={tick}>{fmtTime(tick)}</span>
+        ))}
+      </div>
     </div>
   );
 }

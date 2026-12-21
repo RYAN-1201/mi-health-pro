@@ -125,3 +125,73 @@ def test_raw_records_are_deduplicated(db: Database, rows: int):
     db.save_raw("u1", "steps", items)
     count = db.scalar("SELECT COUNT(*) FROM raw_records")
     assert count == rows
+
+
+def test_upgrade_adds_columns_and_reparses_sleep_from_raw(settings):
+    import json
+    import sqlite3
+
+    from mihp.services.reparse import apply_pending_reparse
+
+    # A v2 database: sleep table without segments/details, wrong stage data.
+    conn = sqlite3.connect(settings.db_path)
+    conn.executescript(
+        """
+        CREATE TABLE schema_meta (version INTEGER NOT NULL);
+        INSERT INTO schema_meta VALUES (2);
+        CREATE TABLE sleep_sessions (
+            user_id TEXT NOT NULL, id TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT 'mi_fitness',
+            sleep_id TEXT NOT NULL, start_at TEXT NOT NULL, end_at TEXT NOT NULL,
+            local_date TEXT NOT NULL, duration_minutes INTEGER NOT NULL,
+            time_asleep_minutes INTEGER NOT NULL, time_awake_minutes INTEGER NOT NULL,
+            sleep_score INTEGER, is_nap INTEGER NOT NULL DEFAULT 0, stages TEXT,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, id)
+        );
+        """
+    )
+    raw = {
+        "sid": "s1",
+        "key": "sleep",
+        "time": 1767319200,
+        "zone_offset": 28800,
+        "value": json.dumps(
+            {
+                "bedtime": 1767312000,
+                "wake_up_time": 1767319200,
+                "duration": 90,
+                "items": [
+                    {"start_time": 1767312000, "end_time": 1767315600, "state": 2},
+                    {"start_time": 1767315600, "end_time": 1767317400, "state": 4},
+                    {"start_time": 1767317400, "end_time": 1767319200, "state": 5},
+                ],
+            }
+        ),
+    }
+    conn.execute(
+        "INSERT INTO sleep_sessions VALUES ('u1','mi:sleep:s1:1767319200','mi_fitness','s1',"
+        "'2026-01-02T00:00:00Z','2026-01-02T02:00:00Z','2026-01-02',90,60,30,NULL,0,"
+        "'[{\"stage\":\"light\",\"minutes\":60}]','x','x')"
+    )
+    conn.commit()
+    conn.close()
+
+    db = Database(settings.db_path)
+    db.init()
+    db.save_raw("u1", "sleep", [raw], source="sleep")
+    assert db.pending_reparse() == ["sleep", "workouts"]
+    apply_pending_reparse(db, settings)
+    assert db.pending_reparse() == []
+
+    row = db.query_one("SELECT * FROM sleep_sessions")
+    assert row["duration_minutes"] == 120
+    assert row["time_asleep_minutes"] == 90
+    assert row["time_awake_minutes"] == 30
+    stages = {s["stage"]: s["minutes"] for s in json.loads(row["stages"])}
+    assert stages == {"deep": 60, "rem": 30, "awake": 30}
+    assert len(json.loads(row["segments"])) == 3
+
+    # A second start does nothing more.
+    db.init()
+    assert db.pending_reparse() == []

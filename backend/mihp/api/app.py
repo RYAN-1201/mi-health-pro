@@ -21,7 +21,7 @@ from ..api import (
     routes_sync,
     routes_update,
 )
-from ..bootstrap import build_services
+from ..bootstrap import build_services, init_storage
 from ..config import Settings
 from ..oauth import OAuthService
 from ..services.query import QueryService
@@ -38,7 +38,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     db, auth, client, engine = build_services(settings)
-    db.init()
+    init_storage(db, settings)
     query = QueryService(db, settings, auth)
     oauth = OAuthService(db, settings)
     admin_password = settings.resolve_admin_password()

@@ -180,9 +180,11 @@ export default function WorkoutsPage() {
               <Stat label="步数" value={fmtInt(selected.total_steps ?? 0)} unit="步" />
             </div>
             {selected.details && Object.keys(selected.details).length ? (
-              <div className="card-soft mt-5 p-4">
-                <div className="faint mb-2 text-[11px] uppercase tracking-wide">训练数据</div>
-                <div className="grid grid-cols-2 gap-2 text-[12px]">
+              <details className="card-soft mt-5 p-4">
+                <summary className="faint cursor-pointer text-[11px] uppercase tracking-wide">
+                  全部原始字段（{Object.keys(selected.details).length}）
+                </summary>
+                <div className="mt-3 grid max-h-72 grid-cols-2 gap-2 overflow-y-auto text-[12px]">
                   {Object.entries(selected.details).map(([key, value]) => (
                     <div key={key} className="flex justify-between gap-3">
                       <span className="faint">{key}</span>
@@ -190,7 +192,7 @@ export default function WorkoutsPage() {
                     </div>
                   ))}
                 </div>
-              </div>
+              </details>
             ) : null}
           </div>
         ) : null}

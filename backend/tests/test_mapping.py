@@ -77,28 +77,65 @@ def test_resting_heart_rate_uses_measurement_timestamp():
     assert rows[0]["ts"].startswith("2026-01-02")
 
 
-def test_sleep_stages_and_wake_day_attribution():
+def test_sleep_stages_segments_and_wake_day_attribution():
+    # Shape and state codes mirror a real Mi Fitness record: 2=deep 3=light
+    # 4=rem 5=awake, and ``duration`` counts minutes asleep (awake excluded).
     payload = {
         "bedtime": 1767308400,  # 2026-01-02 07:00 +08:00 (23:00 previous day UTC)
-        "wake_up_time": 1767333600,
-        "duration": 420,
-        "awake_duration": 30,
-        "score": 88,
+        "wake_up_time": 1767319200,
+        "duration": 150,
+        "sleep_awake_duration": 30,
+        "sleep_deep_duration": 60,
+        "sleep_light_duration": 60,
+        "sleep_rem_duration": 30,
+        "avg_hr": 58,
+        "avg_hrv": 62,
         "items": [
-            {"start_time": 1767308400, "end_time": 1767312000, "state": 1},
-            {"start_time": 1767312000, "end_time": 1767315600, "state": 2},
-            {"start_time": 1767315600, "end_time": 1767317400, "state": 5},
-            {"start_time": 1767317400, "end_time": 1767319200, "state": 4},
+            {"start_time": 1767312000, "end_time": 1767315600, "state": 3},
+            {"start_time": 1767308400, "end_time": 1767312000, "state": 2},
+            {"start_time": 1767315600, "end_time": 1767317400, "state": 4},
+            {"start_time": 1767317400, "end_time": 1767319200, "state": 5},
         ],
     }
-    rows = map_sleep([item(payload, 1767333600, sid="s1")], USER, TZ)
+    rows = map_sleep([item(payload, 1767319200, sid="s1")], USER, TZ)
     assert len(rows) == 1
     row = rows[0]
-    assert row["time_asleep_minutes"] == 390
+    assert row["duration_minutes"] == 180
+    assert row["time_asleep_minutes"] == 150
     assert row["time_awake_minutes"] == 30
-    assert row["sleep_score"] == 88
     stages = {stage["stage"]: stage["minutes"] for stage in json.loads(row["stages"])}
     assert stages == {"deep": 60, "light": 60, "rem": 30, "awake": 30}
+    segments = json.loads(row["segments"])
+    assert [seg[2] for seg in segments] == ["deep", "light", "rem", "awake"]
+    assert segments[0][:2] == ["2026-01-01T23:00:00+00:00", "2026-01-02T00:00:00+00:00"]
+    details = json.loads(row["details"])
+    assert details["avg_hrv"] == 62 and details["avg_hr"] == 58
+    assert "items" not in details
+
+
+def test_sleep_without_segments_uses_summary_fields():
+    payload = {
+        "bedtime": 1767308400,
+        "wake_up_time": 1767311340,
+        "duration": 49,
+        "sleep_awake_duration": 0,
+        "items": [],
+    }
+    row = map_sleep([item(payload, 1767311340)], USER, TZ)[0]
+    assert row["duration_minutes"] == 49
+    assert row["time_asleep_minutes"] == 49
+    assert row["segments"] is None
+
+
+def test_sleep_unknown_state_is_not_guessed():
+    payload = {
+        "bedtime": 1767308400,
+        "wake_up_time": 1767312000,
+        "items": [{"start_time": 1767308400, "end_time": 1767312000, "state": 9}],
+    }
+    row = map_sleep([item(payload, 1767312000)], USER, TZ)[0]
+    assert json.loads(row["stages"]) == [{"stage": "unknown", "minutes": 60}]
+    assert row["time_asleep_minutes"] == 0
 
 
 def test_sleep_skips_records_without_a_valid_range():
@@ -142,8 +179,41 @@ def test_workout_duration_and_type():
     assert rows[0]["activity_type"] in ("running", "workout")
 
 
+def test_workout_details_keep_every_upstream_field():
+    payload = {
+        "start_time": 1767315600,
+        "duration": 600,
+        "vo2_max": 48,
+        "hrm_aerobic_duration": 300,
+        "train_load": 75,
+    }
+    row = map_workouts([item(payload, 1767315600, sid="w1")], USER, TZ)[0]
+    details = json.loads(row["details"])
+    assert details["vo2_max"] == 48
+    assert details["hrm_aerobic_duration"] == 300
+    assert details["train_load"] == 75
+
+
 def test_abnormal_heart_beat_duration():
     rows = map_abnormal(
         [item({"start_time": 1767315600, "end_time": 1767315900}, 1767315600)], USER, TZ
     )
     assert rows[0]["duration_seconds"] == 300
+
+
+def test_sleep_snapshots_of_one_night_collapse_to_the_most_complete():
+    # Upstream reports the same night several times as it progresses.
+    def snapshot(wake: int) -> dict:
+        return item(
+            {
+                "bedtime": 1767308400,
+                "wake_up_time": wake,
+                "items": [{"start_time": 1767308400, "end_time": wake, "state": 3}],
+            },
+            wake,
+            sid="s1",
+        )
+
+    rows = map_sleep([snapshot(1767319200), snapshot(1767312000)], USER, TZ)
+    assert len(rows) == 1
+    assert rows[0]["time_asleep_minutes"] == 180

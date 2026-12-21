@@ -90,7 +90,12 @@ def build_mcp(
 
     @mcp.tool()
     def sleep(start_date: str, end_date: str, include_naps: bool = True) -> dict:
-        """查询睡眠会话与阶段（deep/light/rem/awake）以及睡眠规律统计。"""
+        """查询睡眠会话与睡眠规律统计。
+
+        每个会话含：stages（各阶段分钟数）、segments（逐段睡眠曲线，
+        start_at/end_at/stage，stage 为 deep/light/rem/awake），以及 details
+        （上游原样字段：睡眠心率 min/avg/max_hr、HRV、血氧、呼吸率 avg_breath、
+        sleep_efficiency、awake_count 等，随设备不同而有无）。"""
         return query.sleep(start_date, end_date, include_naps)
 
     @mcp.tool()

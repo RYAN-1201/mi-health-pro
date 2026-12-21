@@ -3,7 +3,7 @@ import { api } from "../lib/api";
 import { useApi } from "../lib/useApi";
 import { useApp } from "../lib/context";
 import { Card, Empty, Segmented, Spinner } from "../components/ui";
-import { BarChart, SleepStages } from "../components/Charts";
+import { BarChart, Hypnogram, SleepStages } from "../components/Charts";
 import { Freshness } from "../components/Freshness";
 import { PageHeader } from "../components/AppShell";
 import {
@@ -96,6 +96,12 @@ export default function SleepPage() {
               <div className="mt-6">
                 <SleepStages stages={last.stages} height={16} showLegend />
               </div>
+              {last.segments?.length ? (
+                <div className="mt-6">
+                  <div className="faint mb-2 text-[11px]">睡眠曲线</div>
+                  <Hypnogram segments={last.segments} />
+                </div>
+              ) : null}
               <div className="mt-6 grid grid-cols-3 gap-3">
                 <div className="card-soft p-3">
                   <div className="faint text-[11px]">在床时间</div>
@@ -112,6 +118,7 @@ export default function SleepPage() {
                   </div>
                 </div>
               </div>
+              <NightVitals details={last.details} />
             </>
           ) : (
             <Empty title="暂无睡眠记录" note="睡眠数据通常在起床后一段时间才会上报。" />
@@ -201,6 +208,33 @@ function Row({ label, value }: { label: string; value: string }) {
     <div className="flex items-center justify-between gap-4">
       <span className="muted text-[13px]">{label}</span>
       <span className="num text-[14px] font-semibold">{value}</span>
+    </div>
+  );
+}
+
+const VITALS: { key: string; label: string; unit: string }[] = [
+  { key: "avg_hr", label: "平均心率", unit: "bpm" },
+  { key: "min_hr", label: "最低心率", unit: "bpm" },
+  { key: "avg_hrv", label: "平均 HRV", unit: "ms" },
+  { key: "avg_spo2", label: "平均血氧", unit: "%" },
+  { key: "avg_breath", label: "呼吸率", unit: "次/分" },
+  { key: "awake_count", label: "醒来次数", unit: "次" },
+];
+
+function NightVitals({ details }: { details: Record<string, unknown> | null }) {
+  const items = VITALS.filter((item) => typeof details?.[item.key] === "number" && (details[item.key] as number) > 0);
+  if (!details || !items.length) return null;
+  return (
+    <div className="mt-3 grid grid-cols-3 gap-3">
+      {items.map((item) => (
+        <div key={item.key} className="card-soft p-3">
+          <div className="faint text-[11px]">{item.label}</div>
+          <div className="num mt-1 text-[18px] font-semibold">
+            {String(details[item.key])}
+            <span className="faint ml-1 text-[11px] font-normal">{item.unit}</span>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

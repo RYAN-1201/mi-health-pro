@@ -7,6 +7,27 @@
 - 私有接口随小米 App 版本变化时，适配层字段是容错解析：无法识别的记录会被跳过并保留在
   `raw_records` 中，**不会**写入 0 或伪造值。
 
+## 从原始数据重新解析
+
+同步时接口返回的 JSON 会原样存进 `raw_records`。解析规则改进后，可以不请求小米、直接用它重建规范化表：
+
+```bash
+docker compose exec api python -m mihp.cli reparse            # 全部可重解析类型
+docker compose exec api python -m mihp.cli reparse sleep      # 只重解析睡眠
+```
+
+`daily_activity` / `heart_rate` 的原始桶混合了多个上游序列，不支持重解析，需要重新同步。
+
+### schema 3（睡眠分段与全量字段）
+
+升级后首次启动会自动从 `raw_records` 重解析睡眠和运动，无需手动操作：
+
+- 修正睡眠阶段编码（2=深睡、3=浅睡、4=REM、5=清醒）。此前深睡被算作浅睡，REM 与清醒互换。
+- 修正睡眠时长口径：上游 `duration` 是睡着的分钟数，不再重复扣除清醒时间；在床时长取入睡到起床。
+- 同一晚的中途快照（相同 sid 和入睡时间）合并为一条，旧的快照行会被删除。
+- `sleep_sessions` 新增 `segments`（逐段睡眠曲线）与 `details`（上游全部字段：睡眠心率、HRV、血氧、呼吸率等）。
+- `workouts.details` 改为保留上游全部字段，不再按白名单筛选。
+
 ## 标准升级流程
 
 ```bash

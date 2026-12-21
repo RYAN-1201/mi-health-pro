@@ -7,7 +7,7 @@ import asyncio
 import json
 import sys
 
-from .bootstrap import build_services
+from .bootstrap import build_services, init_storage
 from .config import Settings
 from .services.query import QueryService
 from .services.scheduler import configured_interval
@@ -17,7 +17,7 @@ from .xiaomi.auth import QR_SCAN_HINT
 
 def _services(settings: Settings):
     db, auth, client, engine = build_services(settings)
-    db.init()
+    init_storage(db, settings)
     return db, auth, client, engine
 
 
@@ -120,6 +120,16 @@ def cmd_worker(settings: Settings, _: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_reparse(settings: Settings, args: argparse.Namespace) -> int:
+    from .services.reparse import REPARSABLE, reparse_from_raw
+
+    db, _, _, _ = _services(settings)
+    for data_type in args.types or list(REPARSABLE):
+        result = reparse_from_raw(db, settings, data_type)
+        print(f"{data_type:<22}原始 {result['raw']:>6}  记录 {result['records']:>6}  变更 {result['changed']:>6}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mihp", description="Mi Health Pro CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -135,6 +145,10 @@ def build_parser() -> argparse.ArgumentParser:
     sync.add_argument("--start", default=None, help="YYYY-MM-DD")
     sync.add_argument("--end", default=None, help="YYYY-MM-DD")
     sync.set_defaults(func=cmd_sync)
+
+    reparse = sub.add_parser("reparse", help="用已保存的原始数据重新解析（不请求小米）")
+    reparse.add_argument("types", nargs="*", help="数据类型，缺省为全部可重解析类型")
+    reparse.set_defaults(func=cmd_reparse)
 
     return parser
 

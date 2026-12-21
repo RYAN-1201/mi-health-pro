@@ -36,7 +36,7 @@
 | | |
 | --- | --- |
 | **账号** | 小米运动健康中国区扫码登录；`passToken` 自动轮换并加密持久化 |
-| **数据** | 步数 / 距离 / 卡路里 / 心率 / 静息心率 / 睡眠与阶段 / 血氧 / 压力 / 运动 / 体重 / BMI / 体脂率 / 身体成分 / 异常心跳 |
+| **数据** | 步数 / 距离 / 卡路里 / 心率 / 静息心率 / 睡眠阶段与逐段曲线 / 血氧 / 压力 / 运动 / 体重 / BMI / 体脂率 / 身体成分 / 异常心跳 |
 | **同步** | 5 分钟近实时（可配置）、增量游标、7 天分块、断点续传、失败重试、限流退避 |
 | **界面** | 10 个页面，深浅色跟随系统，桌面侧边栏 / 手机底部导航，自绘 SVG 图表 |
 | **MCP** | Streamable HTTP，12 个工具，与 REST 共用同一查询层 |
@@ -201,7 +201,7 @@ access token / refresh token / 授权码在数据库里都只保存 SHA-256 哈�
 | GET | `/api/overview?date=` | 某日健康概览（活动圆环、心率、睡眠、血氧、压力） |
 | GET | `/api/daily?start=&end=` | 每日活动 |
 | GET | `/api/heart-rate?start=&end=&sample_type=&limit=` | 心率样本与汇总 |
-| GET | `/api/sleep?start=&end=` | 睡眠会话与阶段 |
+| GET | `/api/sleep?start=&end=` | 睡眠会话、阶段、逐段睡眠曲线与上游全部字段 |
 | GET | `/api/spo2` · `/api/stress` | 血氧 / 压力 |
 | GET | `/api/workouts` · `/api/workouts/{id}` | 运动记录 |
 | GET | `/api/body` | 体重与体成分 |

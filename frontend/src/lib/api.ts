@@ -112,7 +112,9 @@ export type DayActivity = {
   collected_at?: string | null;
 };
 
-export type SleepStage = { stage: "deep" | "light" | "rem" | "awake"; minutes: number };
+export type SleepStage = { stage: "deep" | "light" | "rem" | "awake" | "unknown"; minutes: number };
+
+export type SleepSegment = { start_at: string; end_at: string; stage: SleepStage["stage"] };
 
 export type SleepSession = {
   id: string;
@@ -125,6 +127,8 @@ export type SleepSession = {
   sleep_score: number | null;
   is_nap: boolean;
   stages: SleepStage[];
+  segments: SleepSegment[];
+  details: Record<string, unknown> | null;
 };
 
 export type SleepSummary = {
