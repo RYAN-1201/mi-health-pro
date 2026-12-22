@@ -51,6 +51,12 @@ docker compose exec api python -m mihp.cli reparse sleep      # 只重解析睡�
 - 记录文件末尾可能带一个 0 样本的空段（实测 v5 骑行），此前会导致整份文件判为无法解析。
   升级时用已保存的文件自动离线重新解析，不请求小米。
 
+### schema 7
+
+- 室内/穿戴设备运动记录的 `value` JSON 中不含 `did`，设备 ID 仅位于外层记录的 `sid` 字段。
+  现已在映射 `workouts.details` 时保留外层 `sid` 并支持 `fds_params` 回退读取。升级时自动从
+  `raw_records` 离线重新解析 `workouts` 补齐 `sid`，随后下次运动同步会自动补拉逐秒明细。
+
 ## 标准升级流程
 
 ```bash

@@ -25,13 +25,14 @@ from typing import Any
 
 from .timeutil import iso_utc, utcnow
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # Schema upgrades whose mapping changed: re-derive these tables from raw_records.
 REPARSE_ON_UPGRADE = {
     3: ("sleep", "workouts"),
     4: ("raw_device_keys", "daily_activity", "heart_rate", "abnormal_heart_beat"),
     6: ("workout_files",),
+    7: ("workouts",),
 }
 REPARSE_PENDING_KEY = "reparse_pending"
 

@@ -278,3 +278,64 @@ def test_rekey_moves_legacy_keys_and_queues_refetch(settings, db):
     # Saving the same upstream item again now hits the same key: no duplicate.
     db.save_raw("u1", "daily_activity", [item], source="steps")
     assert db.query_one("SELECT COUNT(*) AS n FROM raw_records")["n"] == 1
+
+
+def test_upgrade_v6_to_v7_reparses_workouts_to_backfill_sid(settings):
+    import json
+    import sqlite3
+
+    from mihp.services.reparse import apply_pending_reparse
+    from mihp.services.workout_files import fds_params
+
+    # Start from a v6 database with an indoor workout whose details lacked `did`/`sid`.
+    db = Database(settings.db_path)
+    db.init()
+    with sqlite3.connect(settings.db_path) as conn:
+        conn.execute("UPDATE schema_meta SET version = 6")
+
+    start = 1_794_838_080
+    payload = {
+        "start_time": start,
+        "end_time": start + 60,
+        "duration": 60,
+        "timezone": 32,
+        "proto_type": 8,
+        "time": start,
+    }
+    raw_item = {
+        "sid": "band_001",
+        "key": "strength_training",
+        "time": start,
+        "zone_offset": 28800,
+        "value": json.dumps(payload),
+    }
+    db.save_raw("u1", "workouts", [raw_item], source="sport_records")
+    wid = f"band_001_strength_training_{start}"
+    db.upsert(
+        "workouts",
+        [
+            {
+                "user_id": "u1",
+                "id": f"mi:work:{wid}",
+                "workout_id": wid,
+                "activity_type": "strength_training",
+                "start_at": "2026-11-18T11:28:00+00:00",
+                "end_at": "2026-11-18T11:29:00+00:00",
+                "local_date": "2026-11-18",
+                "duration_minutes": 1,
+                "details": json.dumps(payload),
+            }
+        ],
+    )
+    before = db.query_one("SELECT id, workout_id, start_at, details FROM workouts")
+    assert fds_params(before) is None
+
+    # Upgrading to schema 7 queues workouts reparse and fills details["sid"] offline.
+    db.init()
+    assert db.pending_reparse() == ["workouts"]
+    apply_pending_reparse(db, settings)
+    assert db.pending_reparse() == []
+
+    after = db.query_one("SELECT id, workout_id, start_at, details FROM workouts")
+    assert json.loads(after["details"])["sid"] == "band_001"
+    assert fds_params(after) == ("band_001", start, 32, 8)

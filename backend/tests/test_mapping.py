@@ -4,9 +4,9 @@ import json
 
 from mihp.xiaomi.mapping import (
     map_abnormal,
+    map_activity_minutes,
     map_body,
     map_daily,
-    map_activity_minutes,
     map_heart_rate,
     map_resting_heart_rate,
     map_sleep,
@@ -193,6 +193,13 @@ def test_workout_details_keep_every_upstream_field():
     assert details["vo2_max"] == 48
     assert details["hrm_aerobic_duration"] == 300
     assert details["train_load"] == 75
+    assert details["sid"] == "w1"
+
+
+def test_workout_preserves_outer_sid_without_overwriting_payload_sid():
+    payload = {"start_time": 1767315600, "duration": 600, "sid": "inner_sid"}
+    row = map_workouts([item(payload, 1767315600, sid="outer_sid")], USER, TZ)[0]
+    assert json.loads(row["details"])["sid"] == "inner_sid"
 
 
 def test_abnormal_heart_beat_duration():
