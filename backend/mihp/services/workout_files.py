@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from ..db import Database, parse_json_column
@@ -24,28 +24,79 @@ FILE_TYPES = (fds.FILE_TYPE_RECORD, fds.FILE_TYPE_GPS, fds.FILE_TYPE_RECOVER)
 MAX_ATTEMPTS = 3
 PER_RUN = 15  # workouts per sync run; history fills in over successive runs
 HR_RANGE = range(30, 231)
+PHONE_SID_PREFIX = "hlth.gen_"
 
 
-def fds_params(workout: dict[str, Any]) -> tuple[str, int, int, int] | None:
-    """(sid, start second, timezone in 15-min units, proto type) for a workout row."""
-    details = parse_json_column(workout.get("details")) or {}
-    sid = details.get("did")
-    start = details.get("start_time") or details.get("time")
-    if start is None:
-        dt = parse_dt(workout.get("start_at"))
-        start = int(dt.timestamp()) if dt else None
-    tz = details.get("timezone")
-    proto = details.get("proto_type")
+def _nonblank(value: Any) -> str | None:
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _as_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
     try:
-        if not sid or start is None or tz is None or proto is None:
-            return None
-        return str(sid), int(start), int(tz), int(proto)
+        return int(value)
     except (TypeError, ValueError):
         return None
 
 
+def _extract_fds_params(
+    workout: dict[str, Any],
+) -> tuple[tuple[str, int, int, int] | None, list[str]]:
+    raw_details = parse_json_column(workout.get("details"))
+    details = raw_details if isinstance(raw_details, dict) else {}
+
+    did = _nonblank(details.get("did"))
+    raw_sid = _nonblank(details.get("sid"))
+    if did is not None:
+        sid: str | None = did
+    elif raw_sid is not None and not raw_sid.startswith(PHONE_SID_PREFIX):
+        sid = raw_sid
+    else:
+        sid = None
+
+    start = _as_int(details.get("start_time"))
+    if start is None or start <= 0:
+        start = _as_int(details.get("time"))
+    if start is None or start <= 0:
+        dt = parse_dt(workout.get("start_at"))
+        start = int(dt.timestamp()) if dt else None
+
+    tz = _as_int(details.get("timezone"))
+    proto = _as_int(details.get("proto_type"))
+    if proto is None:
+        proto = _as_int(details.get("sport_type"))
+
+    missing: list[str] = []
+    if sid is None:
+        if raw_sid is not None and raw_sid.startswith(PHONE_SID_PREFIX):
+            missing.append("did/sid(phone-mirror)")
+        else:
+            missing.append("did/sid")
+    if start is None:
+        missing.append("start_time")
+    if tz is None:
+        missing.append("timezone")
+    if proto is None:
+        missing.append("proto_type")
+
+    if missing:
+        return None, missing
+    assert sid is not None and start is not None and tz is not None and proto is not None
+    return (sid, start, tz, proto), []
+
+
+def fds_params(workout: dict[str, Any]) -> tuple[str, int, int, int] | None:
+    """(sid, start second, timezone in 15-min units, proto type) for a workout row."""
+    params, _ = _extract_fds_params(workout)
+    return params
+
+
 def _iso(second: int) -> str:
-    return iso_utc(datetime.fromtimestamp(second, timezone.utc))
+    return iso_utc(datetime.fromtimestamp(second, UTC))
 
 
 def store_parsed(db: Database, user_id: str, workout_id: str, file_type: int, data: bytes, start: int) -> bool:
@@ -108,8 +159,14 @@ async def fetch_missing(
         todo = [ft for ft in FILE_TYPES if _needs_fetch(states.get(ft))]
         if not todo:
             continue
-        params = fds_params(workout)
+        params, missing = _extract_fds_params(workout)
         if params is None:
+            logger.warning(
+                "跳过运动明细下载：workout=%s (%s) 缺少参数 %s",
+                workout.get("id") or workout.get("workout_id"),
+                workout.get("start_at") or "unknown",
+                ", ".join(missing),
+            )
             continue
         sid, start, tz, proto = params
         stats["workouts"] += 1

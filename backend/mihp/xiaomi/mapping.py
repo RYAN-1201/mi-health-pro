@@ -448,6 +448,11 @@ def map_workouts(items: Iterable[dict], user_id: str, tz: str) -> list[dict]:
         )
         workout_id = f"{item.get('sid') or user_id}_{item.get('key') or 'workout'}_{int(start.timestamp())}"
         details = {key: value for key, value in payload.items() if value is not None}
+        sid = item.get("sid")
+        if isinstance(sid, str):
+            sid = sid.strip()
+        if sid and "sid" not in details:
+            details["sid"] = sid
         rows[workout_id] = {
             "user_id": user_id,
             "id": f"mi:work:{workout_id}",

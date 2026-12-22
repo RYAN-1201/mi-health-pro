@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import struct
 
+import pytest
+
 from mihp.services.query import QueryService
-from mihp.services.workout_files import fetch_missing, reparse_workout_files
+from mihp.services.workout_files import fds_params, fetch_missing, reparse_workout_files
 from mihp.xiaomi import fds
+from mihp.xiaomi.mapping import map_workouts
 
 START = 1_794_838_080
 
@@ -36,17 +40,18 @@ class FakeClient:
         return value
 
 
-def add_workout(db, workout_id="mi:work:w1"):
-    details = {"did": "band", "start_time": START, "timezone": 32, "proto_type": 8, "avg_hrm": 100}
+def add_workout(db, workout_id="mi:work:w1", details: dict | None = None, start_at="2026-11-18T03:28:00+00:00"):
+    if details is None:
+        details = {"did": "band", "start_time": START, "timezone": 32, "proto_type": 8, "avg_hrm": 100}
     db.upsert(
         "workouts",
         [
             {
                 "user_id": "u1",
                 "id": workout_id,
-                "workout_id": "w1",
+                "workout_id": workout_id.removeprefix("mi:work:"),
                 "activity_type": "strength",
-                "start_at": "2026-11-18T03:28:00+00:00",
+                "start_at": start_at,
                 "end_at": "2026-11-18T03:29:00+00:00",
                 "local_date": "2026-11-18",
                 "duration_minutes": 1,
@@ -112,3 +117,84 @@ def test_detail_query_thins_without_averaging(db, settings, auth, monkeypatch):
         "record": "ok", "gps": "missing", "recovery": "missing",
     }
     assert fds.DIM_HEART_RATE == 5
+
+
+def test_fds_params_normal_did_and_sid_fallbacks():
+    normal = {"details": json.dumps({"did": "xiaomiwear_app", "start_time": START, "timezone": 32, "proto_type": 22})}
+    assert fds_params(normal) == ("xiaomiwear_app", START, 32, 22)
+
+    sid_only = {"details": json.dumps({"sid": "band_001", "start_time": START, "timezone": 32, "proto_type": 8})}
+    assert fds_params(sid_only) == ("band_001", START, 32, 8)
+
+    # Prefer did over sid when both are present; blank did falls back to sid.
+    both = {"details": json.dumps({"did": "xiaomiwear_app", "sid": "band_001", "start_time": START, "timezone": 28, "proto_type": 22})}
+    assert fds_params(both) == ("xiaomiwear_app", START, 28, 22)
+
+    blank_did = {"details": json.dumps({"did": "  ", "sid": "band_001", "start_time": START, "timezone": 0, "proto_type": 8})}
+    assert fds_params(blank_did) == ("band_001", START, 0, 8)
+
+    # Numeric sport_type fallback when proto_type is absent; string sport_type is rejected.
+    sport_type_int = {"details": json.dumps({"sid": "band_001", "start_time": START, "timezone": 32, "sport_type": 8})}
+    assert fds_params(sport_type_int) == ("band_001", START, 32, 8)
+    sport_type_str = {"details": json.dumps({"sid": "band_001", "start_time": START, "timezone": 32, "sport_type": "running"})}
+    assert fds_params(sport_type_str) is None
+
+    # Phone-mirror stream sid is not a wearable device id.
+    phone_mirror = {"details": json.dumps({"sid": "hlth.gen_000001", "start_time": START, "timezone": 32, "proto_type": 8})}
+    assert fds_params(phone_mirror) is None
+
+
+@pytest.mark.parametrize(
+    ("details", "expected_field"),
+    [
+        ({"start_time": START, "timezone": 32, "proto_type": 8}, "did/sid"),
+        ({"sid": "hlth.gen_000001", "start_time": START, "timezone": 32, "proto_type": 8}, "did/sid(phone-mirror)"),
+        ({"sid": "band_001", "start_time": START, "proto_type": 8}, "timezone"),
+        ({"sid": "band_001", "start_time": START, "timezone": 32}, "proto_type"),
+    ],
+)
+def test_fetch_missing_warns_when_fds_params_missing(db, caplog, details, expected_field):
+    add_workout(db, workout_id="mi:work:missing1", details=details)
+    client = FakeClient({0: strength_record([100])})
+    with caplog.at_level(logging.WARNING, logger="mihp.services.workout_files"):
+        stats = asyncio.run(fetch_missing(db, client, "u1"))
+    assert stats == {"workouts": 0, "files": 0, "missing": 0, "errors": 0}
+    assert client.calls == []
+    assert any(
+        "mi:work:missing1" in rec.message and expected_field in rec.message
+        for rec in caplog.records
+    )
+
+
+def test_mapped_indoor_workout_with_outer_sid_fetches_detail_files(db):
+    # Reproduces indoor/wearable sport_records where `did` is absent in value JSON
+    # and device id only appears on the outer `sid` field.
+    raw_item = {
+        "sid": "band_001",
+        "key": "strength_training",
+        "category": "training",
+        "time": START,
+        "zone_offset": 28800,
+        "value": json.dumps(
+            {
+                "start_time": START,
+                "end_time": START + 60,
+                "duration": 60,
+                "calories": 12,
+                "avg_hrm": 100,
+                "version": 3,
+                "proto_type": 8,
+                "timezone": 32,
+                "time": START,
+            }
+        ),
+    }
+    rows = map_workouts([raw_item], "u1", "Asia/Shanghai")
+    db.upsert("workouts", rows)
+
+    client = FakeClient({0: strength_record([96, 102]), 2: None, 3: None})
+    stats = asyncio.run(fetch_missing(db, client, "u1"))
+    assert stats == {"workouts": 1, "files": 1, "missing": 2, "errors": 0}
+    assert client.calls[0] == ("band_001", START, 32, 8, 0)
+    samples = db.query("SELECT heart_rate FROM workout_samples ORDER BY ts")
+    assert [s["heart_rate"] for s in samples] == [96, 102]
